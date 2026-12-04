@@ -1,0 +1,1954 @@
+```html
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PerpusKita — Sistem Informasi Manajemen Perpustakaan</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans & Nunito -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Chart.js untuk Grafik Statistik Minimalis -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- Supabase JS v2 CDN untuk Sinkronisasi Cloud & Realtime -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+            display: ['"Nunito"', 'sans-serif'],
+          },
+          colors: {
+            perpus: {
+              purple: '#A78BFA',
+              purplePastel: '#E9D5FF',
+              purpleSoft: '#F3E8FF',
+              purpleDark: '#4C1D95',
+              purpleDeep: '#5B21B6',
+              pink: '#F472B6',
+              pinkPastel: '#FBCFE8',
+              pinkSoft: '#FCE7F3',
+            }
+          },
+          boxShadow: {
+            'soft': '0 10px 30px -5px rgba(76, 29, 149, 0.08)',
+            'pastel': '0 8px 24px -4px rgba(167, 139, 250, 0.25)',
+            'pink': '0 8px 24px -4px rgba(244, 114, 182, 0.25)'
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #FFFFFF;
+      color: #4C1D95;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      overflow-x: hidden;
+    }
+    h1, h2, h3, .font-display {
+      font-family: 'Nunito', sans-serif;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #F3E8FF; }
+    ::-webkit-scrollbar-thumb { background: #C084FC; border-radius: 9999px; }
+    .pastel-hero-bg {
+      background-image:
+        radial-gradient(circle at 10% 15%, rgba(243, 232, 255, 0.95) 0%, transparent 45%),
+        radial-gradient(circle at 90% 85%, rgba(252, 231, 243, 0.95) 0%, transparent 45%);
+    }
+    .glass-nav {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid #F3E8FF;
+    }
+    @keyframes floatGentle {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    .animate-float { animation: floatGentle 4s ease-in-out infinite; }
+
+    @media print {
+      body * { visibility: hidden; }
+      #print-area, #print-area * { visibility: visible; }
+      #print-area {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        background: #FFFFFF !important;
+        padding: 16px !important;
+        box-shadow: none !important;
+      }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-purple-200 selection:text-purple-950">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[100] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Modal Container -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-purple-950/40 backdrop-blur-xs z-[90] hidden items-center justify-center p-4 overflow-y-auto">
+    <div id="modal-content" class="bg-white rounded-3xl shadow-2xl border border-purple-100 w-full max-w-2xl overflow-hidden my-auto"></div>
+  </div>
+
+  <!-- App Root -->
+  <div id="app"></div>
+
+  <script>
+    /**
+     * ============================================================================
+     * PERPUSKITA — SISTEM INFORMASI MANAJEMEN PERPUSTAKAAN SEKOLAH
+     * ============================================================================
+     * Mendukung:
+     * 1. Supabase Cloud + Realtime Sync (postgres_changes antar HP & Laptop)
+     * 2. Fallback Otomatis Mode Demo Lokal (localStorage) siap pakai tanpa setup
+     */
+
+    const STORAGE_KEY = 'perpuskita_local_db_v2';
+    const SESSION_KEY = 'perpuskita_user_session_v2';
+    const CLOUD_CFG_KEY = 'perpuskita_supabase_cfg_v2';
+    const MAX_BORROW_LIMIT = 3;
+    const LOAN_DURATION_DAYS = 7;
+
+    // Utilitas Tanggal
+    function formatDateISO(dateObj) {
+      const d = new Date(dateObj);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function addDays(dateStr, days) {
+      const d = new Date(dateStr);
+      d.setDate(d.getDate() + days);
+      return formatDateISO(d);
+    }
+
+    function getTodayISO() {
+      return formatDateISO(new Date());
+    }
+
+    function formatDateIndo(dateStr) {
+      if (!dateStr) return '-';
+      const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      const p = dateStr.split('-');
+      if (p.length !== 3) return dateStr;
+      return `${parseInt(p[2], 10)} ${bulan[parseInt(p[1], 10) - 1]} ${p[0]}`;
+    }
+
+    function diffDays(date1, date2) {
+      const d1 = new Date(date1);
+      const d2 = new Date(date2);
+      return Math.floor((d2 - d1) / (1000 * 60 * 60 * 24));
+    }
+
+    // Ilustrasi SVG Kustom PerpusKita
+    const SVG_ASSETS = {
+      logo: (size = 38) => `
+        <svg width="${size}" height="${size}" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width="48" height="48" rx="14" fill="url(#pkLogoGrad)"/>
+          <path d="M12 17C12 15.9 12.9 15 14 15H22C23.1 15 24 15.9 24 17V33C24 31.9 23.1 31 22 31H14C12.9 31 12 30.1 12 29V17Z" fill="#FFFFFF"/>
+          <path d="M36 17C36 15.9 35.1 15 34 15H26C24.9 15 24 15.9 24 17V33C24 31.9 24.9 31 26 31H34C35.1 31 36 30.1 36 29V17Z" fill="#FCE7F3"/>
+          <path d="M15 20H20M15 24H20M28 20H33M28 24H33" stroke="#5B21B6" stroke-width="2" stroke-linecap="round"/>
+          <path d="M24 9L25.2 11.8L28 13L25.2 14.2L24 17L22.8 14.2L20 13L22.8 11.8L24 9Z" fill="#FDE047"/>
+          <defs>
+            <linearGradient id="pkLogoGrad" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#8B5CF6"/>
+              <stop offset="1" stop-color="#F472B6"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      `,
+      heroLibrary: () => `
+        <svg viewBox="0 0 460 330" class="w-full h-auto max-w-md mx-auto animate-float" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="235" cy="170" r="142" fill="#F3E8FF"/>
+          <circle cx="332" cy="92" r="44" fill="#FCE7F3"/>
+          <circle cx="115" cy="240" r="34" fill="#FBCFE8"/>
+          <!-- Rak Buku -->
+          <rect x="65" y="72" width="114" height="172" rx="14" fill="#FFFFFF" stroke="#E9D5FF" stroke-width="3"/>
+          <line x1="75" y1="122" x2="169" y2="122" stroke="#E9D5FF" stroke-width="3" stroke-linecap="round"/>
+          <line x1="75" y1="176" x2="169" y2="176" stroke="#E9D5FF" stroke-width="3" stroke-linecap="round"/>
+          <rect x="82" y="90" width="14" height="32" rx="3" fill="#A78BFA"/>
+          <rect x="99" y="94" width="12" height="28" rx="3" fill="#F472B6"/>
+          <rect x="114" y="87" width="15" height="35" rx="3" fill="#C084FC"/>
+          <rect x="133" y="93" width="13" height="29" rx="3" transform="rotate(-8 133 93)" fill="#FBCFE8"/>
+          <rect x="84" y="142" width="15" height="34" rx="3" fill="#F472B6"/>
+          <rect x="103" y="145" width="14" height="31" rx="3" fill="#5B21B6"/>
+          <rect x="121" y="140" width="16" height="36" rx="3" fill="#E9D5FF"/>
+          <circle cx="152" cy="162" r="11" fill="#FDE68A"/>
+          <!-- Tanaman Hias -->
+          <path d="M355 246C355 216 340 194 328 184C342 186 356 198 362 218C368 194 384 181 396 180C384 194 374 216 372 246H355Z" fill="#6EE7B7"/>
+          <path d="M362 246C362 211 364 181 365 164C372 182 373 211 370 246H362Z" fill="#34D399"/>
+          <path d="M342 246H386L381 278C380 282 376 285 372 285H356C352 285 348 282 347 278L342 246Z" fill="#F472B6"/>
+          <rect x="338" y="240" width="52" height="9" rx="4.5" fill="#FBCFE8"/>
+          <!-- Anak Membaca -->
+          <ellipse cx="235" cy="272" rx="88" ry="19" fill="#E9D5FF"/>
+          <ellipse cx="235" cy="267" rx="76" ry="14" fill="#D8B4FE"/>
+          <path d="M192 254C192 218 210 198 235 198C260 198 278 218 278 254H192Z" fill="#8B5CF6"/>
+          <path d="M218 200L235 218L252 200" fill="#FCE7F3"/>
+          <circle cx="235" cy="160" r="32" fill="#FDE6D8"/>
+          <path d="M203 158C203 137 217 123 236 123C255 123 268 137 268 158C264 146 254 140 242 140C226 140 212 147 203 158Z" fill="#4C1D95"/>
+          <circle cx="236" cy="120" r="12" fill="#4C1D95"/>
+          <circle cx="224" cy="162" r="3" fill="#4C1D95"/>
+          <circle cx="246" cy="162" r="3" fill="#4C1D95"/>
+          <circle cx="218" cy="168" r="4.5" fill="#F9A8D4" opacity="0.7"/>
+          <circle cx="252" cy="168" r="4.5" fill="#F9A8D4" opacity="0.7"/>
+          <path d="M229 171C232 175 238 175 241 171" stroke="#4C1D95" stroke-width="2.5" stroke-linecap="round"/>
+          <!-- Buku Terbuka -->
+          <path d="M185 218C185 214 189 211 193 212L235 222V262L191 251C187 250 185 247 185 243V218Z" fill="#FFFFFF" stroke="#5B21B6" stroke-width="2.5"/>
+          <path d="M285 218C285 214 281 211 277 212L235 222V262L279 251C283 250 285 247 285 243V218Z" fill="#FCE7F3" stroke="#5B21B6" stroke-width="2.5"/>
+          <circle cx="187" cy="236" r="8" fill="#FDE6D8"/>
+          <circle cx="283" cy="236" r="8" fill="#FDE6D8"/>
+          <rect x="60" y="284" width="340" height="8" rx="4" fill="#F3E8FF"/>
+        </svg>
+      `,
+      readingBanner: () => `
+        <svg viewBox="0 0 220 145" class="w-36 sm:w-44 h-auto" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="115" cy="75" r="62" fill="#FFFFFF" fill-opacity="0.7"/>
+          <rect x="52" y="94" width="116" height="14" rx="7" fill="#A78BFA"/>
+          <rect x="64" y="80" width="92" height="14" rx="7" fill="#F472B6"/>
+          <path d="M74 60C74 56 78 53 82 54L110 62V82L80 74C76 73 74 70 74 66V60Z" fill="#FFFFFF" stroke="#4C1D95" stroke-width="2.5"/>
+          <path d="M146 60C146 56 142 53 138 54L110 62V82L140 74C144 73 146 70 146 66V60Z" fill="#FCE7F3" stroke="#4C1D95" stroke-width="2.5"/>
+          <path d="M110 22L113 30L121 33L113 36L110 44L107 36L99 33L107 30L110 22Z" fill="#FBBF24"/>
+        </svg>
+      `
+    };
+
+    function renderBookCover(book, sizeClass = "h-48") {
+      if (book.coverUrl && (book.coverUrl.startsWith('data:image') || book.coverUrl.startsWith('http'))) {
+        return `<img src="${book.coverUrl}" alt="${book.title}" onerror="this.style.display='none'" class="w-full ${sizeClass} object-cover rounded-2xl shadow-xs" />`;
+      }
+      const themes = [
+        { bg: 'from-purple-500 via-violet-500 to-fuchsia-400', icon: 'book-open' },
+        { bg: 'from-pink-500 via-rose-400 to-purple-500', icon: 'sparkles' },
+        { bg: 'from-indigo-500 via-purple-500 to-pink-400', icon: 'atom' },
+        { bg: 'from-fuchsia-500 via-pink-500 to-amber-400', icon: 'feather' },
+        { bg: 'from-violet-600 via-purple-500 to-indigo-400', icon: 'globe' }
+      ];
+      const idx = (book.id ? book.id.charCodeAt(book.id.length - 1) : 0) % themes.length;
+      const t = themes[idx];
+      return `
+        <div class="w-full ${sizeClass} rounded-2xl bg-gradient-to-br ${t.bg} p-4 flex flex-col justify-between text-white relative overflow-hidden shadow-xs select-none">
+          <div class="absolute -right-5 -top-5 w-20 h-20 rounded-full bg-white/15"></div>
+          <div class="flex items-center justify-between relative z-10">
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/25">${book.code}</span>
+            <i data-lucide="${t.icon}" class="w-4 h-4 opacity-90"></i>
+          </div>
+          <div class="relative z-10 my-auto py-1">
+            <p class="font-display font-extrabold text-sm sm:text-base leading-snug line-clamp-3 drop-shadow-xs">${book.title}</p>
+          </div>
+          <div class="relative z-10 flex items-center justify-between text-[11px] text-white/95 font-medium border-t border-white/20 pt-1.5">
+            <span class="truncate max-w-[75%]">${book.author}</span>
+            <span>${book.year}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // DATA CONTOH SIAP UJI (SEED DATA)
+    // ============================================================================
+    function createSeedDatabase() {
+      const today = getTodayISO();
+      const threeDaysAgo = addDays(today, -3);
+      const tenDaysAgo = addDays(today, -10);
+      const yesterday = addDays(today, -1);
+      const twoWeeksAgo = addDays(today, -14);
+
+      return {
+        users: [
+          { id: 'USR-001', username: 'admin@perpuskita.sch.id', password: '123', altPassword: 'admin123', role: 'admin', name: 'Ibu Ratna Sari, S.Pust', avatar: '👩‍🏫' },
+          { id: 'USR-002', username: 'andi@siswa.sch.id', password: '123', altPassword: 'siswa123', role: 'student', studentId: 'STD-001', name: 'Andi Pratama', avatar: '🧑‍🎓' },
+          { id: 'USR-003', username: 'siti@siswa.sch.id', password: '123', altPassword: 'siswa123', role: 'student', studentId: 'STD-002', name: 'Siti Aisyah', avatar: '👩‍🎓' },
+          { id: 'USR-004', username: 'budi@siswa.sch.id', password: '123', altPassword: 'siswa123', role: 'student', studentId: 'STD-003', name: 'Budi Santoso', avatar: '👦' },
+          { id: 'USR-005', username: 'dewi@siswa.sch.id', password: '123', altPassword: 'siswa123', role: 'student', studentId: 'STD-004', name: 'Dewi Lestari', avatar: '👧' }
+        ],
+        students: [
+          { id: 'STD-001', userId: 'USR-002', nis: '2024001', fullName: 'Andi Pratama', className: 'XI IPA 1', email: 'andi@siswa.sch.id', status: 'Aktif', avatar: '🧑‍🎓' },
+          { id: 'STD-002', userId: 'USR-003', nis: '2024002', fullName: 'Siti Aisyah', className: 'X IPS 2', email: 'siti@siswa.sch.id', status: 'Aktif', avatar: '👩‍🎓' },
+          { id: 'STD-003', userId: 'USR-004', nis: '2024003', fullName: 'Budi Santoso', className: 'XII IPA 2', email: 'budi@siswa.sch.id', status: 'Aktif', avatar: '👦' },
+          { id: 'STD-004', userId: 'USR-005', nis: '2024004', fullName: 'Dewi Lestari', className: 'XI IPS 1', email: 'dewi@siswa.sch.id', status: 'Aktif', avatar: '👧' }
+        ],
+        categories: [
+          { id: 'CAT-01', name: 'Sains & Teknologi' },
+          { id: 'CAT-02', name: 'Fiksi & Sastra' },
+          { id: 'CAT-03', name: 'Sejarah & Budaya' },
+          { id: 'CAT-04', name: 'Matematika' },
+          { id: 'CAT-05', name: 'Pengembangan Diri' },
+          { id: 'CAT-06', name: 'Bahasa & Kamus' }
+        ],
+        books: [
+          { id: 'BK-001', code: 'PK-SCI-001', title: 'Kosmos: Menjelajahi Semesta & Bintang', author: 'Carl Sagan', publisher: 'Kepustakaan Populer', year: 2021, category: 'Sains & Teknologi', description: 'Pengantar astronomi dan sejarah ilmu pengetahuan yang mengajak siswa memahami keajaiban alam semesta.', stock: 4, rack: 'Rak A-01', borrowCount: 18, coverUrl: '', deleted: false },
+          { id: 'BK-002', code: 'PK-FIK-002', title: 'Laskar Pelangi', author: 'Andrea Hirata', publisher: 'Bentang Pustaka', year: 2019, category: 'Fiksi & Sastra', description: 'Kisah inspiratif perjuangan sepuluh anak Belitung dalam mengejar mimpi pendidikan di tengah keterbatasan.', stock: 3, rack: 'Rak B-02', borrowCount: 27, coverUrl: '', deleted: false },
+          { id: 'BK-003', code: 'PK-DEV-003', title: 'Filosofi Teras: Seni Mengelola Emosi', author: 'Henry Manampiring', publisher: 'Kompas Penerbit', year: 2022, category: 'Pengembangan Diri', description: 'Penerapan filsafat Stoa kuno yang dikemas ringan untuk pelajar dalam menghadapi tekanan akademik.', stock: 2, rack: 'Rak E-01', borrowCount: 24, coverUrl: '', deleted: false },
+          { id: 'BK-004', code: 'PK-SCI-004', title: 'Algoritma & Pemrograman Python Dasar', author: 'Dr. Rinaldi Munir', publisher: 'Informatika Bandung', year: 2023, category: 'Sains & Teknologi', description: 'Panduan praktis logika pemrograman, struktur data, dan pembuatan aplikasi sederhana bagi pelajar.', stock: 5, rack: 'Rak A-03', borrowCount: 15, coverUrl: '', deleted: false },
+          { id: 'BK-005', code: 'PK-SEJ-005', title: 'Sejarah Nusantara: Jejak Peradaban', author: 'Prof. Slamet Muljana', publisher: 'LKiS Pelangi', year: 2020, category: 'Sejarah & Budaya', description: 'Mengulas perjalanan kerajaan-kerajaan maritim Nusantara dan akulturasi budaya Indonesia.', stock: 3, rack: 'Rak C-01', borrowCount: 11, coverUrl: '', deleted: false },
+          { id: 'BK-006', code: 'PK-MAT-006', title: 'Matematika Diskrit & Logika Olimpiade', author: 'Dr. Budi Raharjo', publisher: 'Erlangga Edukasi', year: 2023, category: 'Matematika', description: 'Kumpulan konsep kombinatorika, teori graf, dan strategi pemecahan masalah Olimpiade Sains.', stock: 1, rack: 'Rak D-02', borrowCount: 19, coverUrl: '', deleted: false },
+          { id: 'BK-007', code: 'PK-FIK-007', title: 'Negeri 5 Menara', author: 'Ahmad Fuadi', publisher: 'Gramedia Pustaka Utama', year: 2018, category: 'Fiksi & Sastra', description: 'Man Jadda Wajada — kisah persahabatan enam santri yang bermimpi menaklukkan dunia.', stock: 4, rack: 'Rak B-04', borrowCount: 22, coverUrl: '', deleted: false },
+          { id: 'BK-008', code: 'PK-BHS-008', title: 'Tata Bahasa Baku Bahasa Indonesia', author: 'Badan Pengembangan Bahasa', publisher: 'Kemendikbudristek', year: 2022, category: 'Bahasa & Kamus', description: 'Referensi resmi kaidah ejaan, struktur kalimat efektif, dan penulisan karya ilmiah bagi siswa.', stock: 6, rack: 'Rak F-01', borrowCount: 9, coverUrl: '', deleted: false },
+          { id: 'BK-009', code: 'PK-SCI-009', title: 'Biologi Sel & Genetika Modern', author: 'Campbell & Reece', publisher: 'Erlangga', year: 2021, category: 'Sains & Teknologi', description: 'Ilustrasi penuh warna mengenai mekanisme DNA, pewarisan sifat, dan bioteknologi masa depan.', stock: 0, rack: 'Rak A-05', borrowCount: 16, coverUrl: '', deleted: false },
+          { id: 'BK-010', code: 'PK-DEV-010', title: 'Atomic Habits: Perubahan Kecil Luar Biasa', author: 'James Clear', publisher: 'Gramedia Pustaka Utama', year: 2022, category: 'Pengembangan Diri', description: 'Strategi membangun kebiasaan belajar yang konsisten setiap hari dengan peningkatan 1%.', stock: 2, rack: 'Rak E-03', borrowCount: 30, coverUrl: '', deleted: false }
+        ],
+        borrow_requests: [
+          { id: 'REQ-1001', studentId: 'STD-001', bookId: 'BK-004', requestDate: today, status: 'Menunggu Persetujuan', notes: 'Untuk referensi proyek ekstrakurikuler coding.' },
+          { id: 'REQ-1002', studentId: 'STD-002', bookId: 'BK-001', requestDate: yesterday, status: 'Menunggu Persetujuan', notes: 'Tugas presentasi IPA minggu depan.' }
+        ],
+        borrow_transactions: [
+          { id: 'TRX-202601', requestId: 'REQ-0991', studentId: 'STD-001', bookId: 'BK-002', requestDate: threeDaysAgo, approvedDate: threeDaysAgo, borrowDate: threeDaysAgo, dueDate: addDays(threeDaysAgo, 7), returnDate: null, status: 'Sedang Dipinjam' },
+          { id: 'TRX-202602', requestId: 'REQ-0992', studentId: 'STD-003', bookId: 'BK-006', requestDate: tenDaysAgo, approvedDate: tenDaysAgo, borrowDate: tenDaysAgo, dueDate: addDays(tenDaysAgo, 7), returnDate: null, status: 'Terlambat' },
+          { id: 'TRX-202603', requestId: 'REQ-0993', studentId: 'STD-002', bookId: 'BK-003', requestDate: twoWeeksAgo, approvedDate: twoWeeksAgo, borrowDate: twoWeeksAgo, dueDate: addDays(twoWeeksAgo, 7), returnDate: addDays(twoWeeksAgo, 5), status: 'Selesai Dikembalikan' }
+        ],
+        notifications: [
+          { id: 'NTF-01', targetRole: 'admin', targetUserId: 'USR-001', title: 'Pengajuan Peminjaman Baru', message: 'Andi Pratama (XI IPA 1) mengajukan peminjaman "Algoritma & Pemrograman Python Dasar".', type: 'info', date: today, read: false },
+          { id: 'NTF-02', targetRole: 'admin', targetUserId: 'USR-001', title: 'Peringatan Keterlambatan!', message: 'Transaksi TRX-202602 atas nama Budi Santoso melewati batas pengembalian.', type: 'danger', date: today, read: false },
+          { id: 'NTF-03', targetRole: 'student', targetUserId: 'USR-002', title: 'Pengajuan Terkirim', message: 'Pengajuan "Algoritma & Pemrograman Python Dasar" sedang menunggu persetujuan admin.', type: 'info', date: today, read: false },
+          { id: 'NTF-04', targetRole: 'student', targetUserId: 'USR-004', title: 'Batas Pengembalian Terlewat', message: 'Buku "Matematika Diskrit & Logika Olimpiade" melewati batas pengembalian.', type: 'danger', date: today, read: false }
+        ]
+      };
+    }
+
+    // ============================================================================
+    // SUPABASE CLOUD & REALTIME ENGINE + LOCALSTORAGE FALLBACK
+    // ============================================================================
+    let db = null;
+    let currentUser = null;
+    let supabaseClient = null;
+    let cloudStatus = {
+      connected: false,
+      url: '',
+      anonKey: '',
+      syncing: false
+    };
+
+    let appState = {
+      view: 'landing',
+      loginPresetRole: 'student',
+      studentTab: 'dashboard',
+      adminTab: 'dashboard',
+      notifDropdownOpen: false,
+      catalogSearch: '',
+      catalogCategory: 'Semua',
+      catalogOnlyAvailable: false,
+      catalogSort: 'newest',
+      adminBookSearch: '',
+      adminStudentSearch: '',
+      reportType: 'transactions',
+      reportFilterMonth: '',
+      reportFilterStatus: 'Semua'
+    };
+
+    let chartInstances = {};
+
+    function loadCloudConfig() {
+      try {
+        const raw = localStorage.getItem(CLOUD_CFG_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          cloudStatus.url = parsed.url || '';
+          cloudStatus.anonKey = parsed.anonKey || '';
+        }
+      } catch (e) {}
+    }
+
+    async function initSupabaseConnection(silent = false) {
+      loadCloudConfig();
+      if (!cloudStatus.url || !cloudStatus.anonKey || !window.supabase) {
+        cloudStatus.connected = false;
+        return false;
+      }
+      try {
+        supabaseClient = window.supabase.createClient(cloudStatus.url, cloudStatus.anonKey);
+        const { data, error } = await supabaseClient.from('books').select('id').limit(1);
+        if (error) throw error;
+
+        cloudStatus.connected = true;
+        await pullAllFromSupabase();
+        subscribeSupabaseRealtime();
+        if (!silent) showToast('Terhubung ke Supabase Cloud & Realtime Aktif!', 'success');
+        return true;
+      } catch (err) {
+        console.warn('Supabase fallback ke localStorage:', err.message);
+        cloudStatus.connected = false;
+        if (!silent) showToast('Gagal terhubung ke Supabase: ' + err.message, 'error');
+        return false;
+      }
+    }
+
+    async function pullAllFromSupabase() {
+      if (!cloudStatus.connected || !supabaseClient) return;
+      try {
+        const [uRes, sRes, cRes, bRes, rRes, tRes, nRes] = await Promise.all([
+          supabaseClient.from('users').select('*'),
+          supabaseClient.from('students').select('*'),
+          supabaseClient.from('categories').select('*'),
+          supabaseClient.from('books').select('*'),
+          supabaseClient.from('borrow_requests').select('*'),
+          supabaseClient.from('borrow_transactions').select('*'),
+          supabaseClient.from('notifications').select('*')
+        ]);
+
+        if (uRes.data && uRes.data.length > 0) db.users = uRes.data;
+        if (sRes.data && sRes.data.length > 0) db.students = sRes.data;
+        if (cRes.data && cRes.data.length > 0) db.categories = cRes.data;
+        if (bRes.data && bRes.data.length > 0) db.books = bRes.data;
+        if (rRes.data) db.borrow_requests = rRes.data;
+        if (tRes.data) db.borrow_transactions = tRes.data;
+        if (nRes.data) db.notifications = nRes.data;
+
+        runAutoOverdueCheck(false);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+        renderApp();
+      } catch (e) {
+        console.error('Error pull Supabase:', e);
+      }
+    }
+
+    function subscribeSupabaseRealtime() {
+      if (!supabaseClient) return;
+      supabaseClient
+        .channel('perpuskita-realtime-all')
+        .on('postgres_changes', { event: '*', schema: 'public' }, () => {
+          pullAllFromSupabase();
+        })
+        .subscribe();
+    }
+
+    async function syncTableToSupabase(tableName, rows) {
+      if (!cloudStatus.connected || !supabaseClient || !rows || rows.length === 0) return;
+      try {
+        await supabaseClient.from(tableName).upsert(rows);
+      } catch (e) {
+        console.error(`Gagal sinkron tabel ${tableName}:`, e);
+      }
+    }
+
+    async function seedCloudDatabase() {
+      if (!cloudStatus.connected || !supabaseClient) {
+        showToast('Hubungkan URL & Anon Key Supabase terlebih dahulu!', 'error');
+        return;
+      }
+      try {
+        showToast('Mengunggah data demo ke Supabase Cloud...', 'info');
+        const seed = createSeedDatabase();
+        await supabaseClient.from('users').upsert(seed.users);
+        await supabaseClient.from('students').upsert(seed.students);
+        await supabaseClient.from('categories').upsert(seed.categories);
+        await supabaseClient.from('books').upsert(seed.books);
+        await supabaseClient.from('borrow_requests').upsert(seed.borrow_requests);
+        await supabaseClient.from('borrow_transactions').upsert(seed.borrow_transactions);
+        await supabaseClient.from('notifications').upsert(seed.notifications);
+        await pullAllFromSupabase();
+        showToast('Data demo berhasil diunggah ke Cloud! Siap dibuka dari HP & Laptop.', 'success');
+      } catch (e) {
+        showToast('Gagal mengunggah data ke Supabase: ' + e.message, 'error');
+      }
+    }
+
+    function loadDatabase() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        db = raw ? JSON.parse(raw) : createSeedDatabase();
+        if (!raw) localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+        runAutoOverdueCheck(true);
+      } catch (e) {
+        db = createSeedDatabase();
+      }
+    }
+
+    function saveDatabase(changedTables = null) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+        if (cloudStatus.connected && supabaseClient) {
+          const tables = changedTables || ['users', 'students', 'categories', 'books', 'borrow_requests', 'borrow_transactions', 'notifications'];
+          tables.forEach(tbl => {
+            if (db[tbl]) syncTableToSupabase(tbl, db[tbl]);
+          });
+        }
+      } catch (e) {
+        showToast('Gagal menyimpan perubahan data.', 'error');
+      }
+    }
+
+    function loadSession() {
+      try {
+        const raw = localStorage.getItem(SESSION_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const found = db.users.find(u => u.id === parsed.id);
+          if (found) {
+            currentUser = found;
+            appState.view = found.role === 'admin' ? 'admin' : 'student';
+          }
+        }
+      } catch (e) { currentUser = null; }
+    }
+
+    function saveSession(user) {
+      currentUser = user;
+      if (user) localStorage.setItem(SESSION_KEY, JSON.stringify({ id: user.id }));
+      else localStorage.removeItem(SESSION_KEY);
+    }
+
+    function runAutoOverdueCheck(shouldSave = true) {
+      const today = getTodayISO();
+      let changed = false;
+      db.borrow_transactions.forEach(trx => {
+        if ((trx.status === 'Sedang Dipinjam' || trx.status === 'Terlambat') && !trx.returnDate) {
+          if (today > trx.dueDate && trx.status !== 'Terlambat') {
+            trx.status = 'Terlambat';
+            changed = true;
+            const student = db.students.find(s => s.id === trx.studentId);
+            const book = db.books.find(b => b.id === trx.bookId);
+            if (student && book) {
+              pushNotification('student', student.userId, 'Peringatan Keterlambatan!', `Peminjaman buku "${book.title}" telah melewati batas pengembalian (${formatDateIndo(trx.dueDate)}).`, 'danger');
+              pushNotification('admin', 'USR-001', 'Transaksi Terlambat', `${student.fullName} terlambat mengembalikan "${book.title}".`, 'danger');
+            }
+          }
+        }
+      });
+      if (changed && shouldSave) saveDatabase(['borrow_transactions', 'notifications']);
+    }
+
+    function pushNotification(targetRole, targetUserId, title, message, type = 'info') {
+      db.notifications.unshift({
+        id: 'NTF-' + Date.now() + Math.floor(Math.random() * 100),
+        targetRole,
+        targetUserId,
+        title,
+        message,
+        type,
+        date: getTodayISO(),
+        read: false
+      });
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-white border-purple-200 text-purple-950 shadow-pastel',
+        error: 'bg-rose-50 border-rose-200 text-rose-900 shadow-pink',
+        info: 'bg-purple-50 border-purple-200 text-purple-900 shadow-pastel'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto flex items-center gap-3 p-3.5 rounded-2xl border ${colors[type] || colors.info} transition-all duration-300`;
+      el.innerHTML = `<p class="text-xs sm:text-sm font-bold leading-snug flex-1">${message}</p>`;
+      container.appendChild(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+
+    function openModal(htmlContent, maxWidthClass = 'max-w-2xl') {
+      const backdrop = document.getElementById('modal-backdrop');
+      const content = document.getElementById('modal-content');
+      content.className = `bg-white rounded-3xl shadow-2xl border border-purple-100 w-full ${maxWidthClass} overflow-hidden my-auto`;
+      content.innerHTML = htmlContent;
+      backdrop.classList.remove('hidden');
+      backdrop.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function closeModal() {
+      const backdrop = document.getElementById('modal-backdrop');
+      backdrop.classList.add('hidden');
+      backdrop.classList.remove('flex');
+    }
+
+    document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+
+    function renderStatusBadge(status) {
+      const map = {
+        'Menunggu Persetujuan': 'bg-amber-100 text-amber-800 border-amber-200',
+        'Disetujui': 'bg-sky-100 text-sky-800 border-sky-200',
+        'Ditolak': 'bg-rose-100 text-rose-800 border-rose-200',
+        'Sedang Dipinjam': 'bg-purple-100 text-purple-900 border-purple-200',
+        'Terlambat': 'bg-pink-100 text-rose-800 border-rose-300 animate-pulse',
+        'Selesai Dikembalikan': 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        'Aktif': 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        'Nonaktif': 'bg-slate-100 text-slate-600 border-slate-200'
+      };
+      const cls = map[status] || 'bg-purple-100 text-purple-800 border-purple-200';
+      return `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold border ${cls}">${status}</span>`;
+    }
+
+    function renderConnectionBadge() {
+      if (cloudStatus.connected) {
+        return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold border border-emerald-200"><span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> Cloud Realtime Aktif</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-100 text-purple-800 text-[11px] font-extrabold border border-purple-200"><span class="w-2 h-2 rounded-full bg-purple-500"></span> Mode Demo Lokal</span>`;
+    }
+
+    // ============================================================================
+    // AUTENTIKASI & NAVIGASI
+    // ============================================================================
+    function goToLogin(presetRole = 'student') {
+      appState.loginPresetRole = presetRole;
+      appState.view = 'login';
+      renderApp();
+    }
+
+    function goToLanding() {
+      appState.view = 'landing';
+      renderApp();
+    }
+
+    function handleLoginSubmit(e) {
+      e.preventDefault();
+      const username = document.getElementById('login-username').value.trim().toLowerCase();
+      const password = document.getElementById('login-password').value.trim();
+
+      const user = db.users.find(u =>
+        u.username.toLowerCase() === username &&
+        (u.password === password || u.altPassword === password)
+      );
+
+      if (!user) {
+        showToast('Username/Email atau password salah!', 'error');
+        return;
+      }
+
+      if (user.role === 'student') {
+        const student = db.students.find(s => s.id === user.studentId);
+        if (student && student.status !== 'Aktif') {
+          showToast('Akun siswa sedang nonaktif. Hubungi admin perpustakaan.', 'error');
+          return;
+        }
+      }
+
+      saveSession(user);
+      appState.notifDropdownOpen = false;
+      if (user.role === 'admin') {
+        appState.view = 'admin';
+        appState.adminTab = 'dashboard';
+        showToast(`Selamat datang, ${user.name}!`, 'success');
+      } else {
+        appState.view = 'student';
+        appState.studentTab = 'dashboard';
+        showToast(`Halo ${user.name}! Selamat membaca.`, 'success');
+      }
+      renderApp();
+    }
+
+    function fillDemoLogin(email, pass) {
+      document.getElementById('login-username').value = email;
+      document.getElementById('login-password').value = pass;
+      showToast('Akun demo terisi! Klik Masuk Sekarang.', 'info');
+    }
+
+    function handleLogout() {
+      saveSession(null);
+      appState.view = 'landing';
+      appState.notifDropdownOpen = false;
+      showToast('Berhasil keluar dari akun.', 'info');
+      renderApp();
+    }
+
+    function resetDemoData() {
+      db = createSeedDatabase();
+      saveDatabase();
+      saveSession(null);
+      appState.view = 'landing';
+      showToast('Data demo berhasil di-reset ke awal!', 'success');
+      renderApp();
+    }
+
+    // ============================================================================
+    // LANDING PAGE
+    // ============================================================================
+    function renderLandingPage() {
+      const activeBooks = db.books.filter(b => !b.deleted);
+      const totalStock = activeBooks.reduce((acc, b) => acc + Number(b.stock), 0);
+      const featuredBooks = activeBooks.slice(0, 4);
+
+      return `
+        <div class="min-h-screen pastel-hero-bg flex flex-col">
+          <header class="sticky top-0 z-40 glass-nav">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 cursor-pointer" onclick="goToLanding()">
+                ${SVG_ASSETS.logo(38)}
+                <div>
+                  <span class="font-display font-extrabold text-xl text-purple-950">Perpus<span class="text-pink-500">Kita</span></span>
+                  <div class="hidden sm:block">${renderConnectionBadge()}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button onclick="openCloudSettingsModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold text-purple-900 bg-purple-100/80 hover:bg-purple-200 transition">
+                  <i data-lucide="cloud" class="w-3.5 h-3.5 text-pink-500"></i>
+                  <span class="hidden md:inline">Pengaturan Cloud / Supabase</span>
+                  <span class="md:hidden">Cloud</span>
+                </button>
+                <button onclick="goToLogin('student')" class="px-4 py-2 rounded-full text-xs sm:text-sm font-bold text-purple-900 bg-pink-100 hover:bg-pink-200 transition">
+                  Siswa
+                </button>
+                <button onclick="goToLogin('admin')" class="px-4 py-2 rounded-full text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-purple-600 to-pink-500 shadow-pastel hover:opacity-95 transition">
+                  Admin
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main class="flex-1">
+            <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:py-18">
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+                <div class="lg:col-span-7 text-center lg:text-left space-y-5">
+                  <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2">
+                    <span class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-pink-100 text-pink-700 text-xs font-extrabold">
+                      <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Sistem Informasi Manajemen Perpustakaan
+                    </span>
+                    <span class="sm:hidden">${renderConnectionBadge()}</span>
+                  </div>
+
+                  <h1 class="text-4xl sm:text-5xl font-extrabold text-purple-950 leading-tight">
+                    Selamat Datang di <span class="text-transparent bg-clip-text bg-gradient-to-r from-purple-600 to-pink-500">PerpusKita</span>
+                  </h1>
+                  <p class="text-base sm:text-lg text-purple-900 font-semibold max-w-2xl mx-auto lg:mx-0">
+                    "Mudah mencari, meminjam, dan mengelola buku dalam satu platform."
+                  </p>
+                  <p class="text-xs sm:text-sm text-purple-800/75 max-w-xl mx-auto lg:mx-0">
+                    Kelola katalog buku, anggota siswa, pengajuan peminjaman, pengembalian otomatis, hingga laporan perpustakaan sekolah secara digital dan real-time.
+                  </p>
+
+                  <div class="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-2">
+                    <button onclick="goToLogin('student')" class="w-full sm:w-auto px-7 py-3.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold text-sm shadow-pastel hover:scale-[1.02] transition flex items-center justify-center gap-2">
+                      <i data-lucide="graduation-cap" class="w-5 h-5"></i>
+                      Masuk sebagai Siswa
+                    </button>
+                    <button onclick="goToLogin('admin')" class="w-full sm:w-auto px-7 py-3.5 rounded-full bg-white border-2 border-purple-200 text-purple-950 font-extrabold text-sm shadow-soft hover:bg-purple-50 transition flex items-center justify-center gap-2">
+                      <i data-lucide="shield-check" class="w-5 h-5 text-pink-500"></i>
+                      Masuk sebagai Admin
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-3 pt-3 max-w-md mx-auto lg:mx-0">
+                    <div class="bg-white rounded-2xl p-3 border border-purple-100 shadow-soft text-center">
+                      <p class="text-xl font-extrabold text-purple-700">${activeBooks.length}</p>
+                      <p class="text-[11px] font-bold text-purple-800/70">Judul Buku</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-3 border border-pink-100 shadow-soft text-center">
+                      <p class="text-xl font-extrabold text-pink-600">${totalStock}</p>
+                      <p class="text-[11px] font-bold text-purple-800/70">Total Stok</p>
+                    </div>
+                    <div class="bg-white rounded-2xl p-3 border border-purple-100 shadow-soft text-center">
+                      <p class="text-xl font-extrabold text-purple-700">7 Hari</p>
+                      <p class="text-[11px] font-bold text-purple-800/70">Batas Pinjam</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="lg:col-span-5">
+                  <div class="bg-white/90 rounded-[32px] p-5 border border-purple-100 shadow-soft">
+                    ${SVG_ASSETS.heroLibrary()}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Koleksi Pilihan -->
+            <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+              <div class="flex items-center justify-between mb-5">
+                <h2 class="text-xl font-extrabold text-purple-950">Koleksi Buku Pilihan</h2>
+                <button onclick="goToLogin('student')" class="text-xs font-extrabold text-pink-600 hover:underline">Lihat Semua Katalog →</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                ${featuredBooks.map(book => `
+                  <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft flex flex-col">
+                    ${renderBookCover(book, 'h-40')}
+                    <div class="pt-3 flex-1 flex flex-col justify-between">
+                      <div>
+                        <span class="text-[10px] font-bold text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-full">${book.category}</span>
+                        <h3 class="font-extrabold text-purple-950 text-sm mt-1.5 line-clamp-1">${book.title}</h3>
+                        <p class="text-xs text-purple-800/70">${book.author}</p>
+                      </div>
+                      <div class="flex items-center justify-between mt-3 pt-2.5 border-t border-purple-50">
+                        <span class="text-xs font-bold ${book.stock > 0 ? 'text-emerald-600' : 'text-rose-500'}">
+                          ${book.stock > 0 ? `Stok: ${book.stock}` : 'Habis'}
+                        </span>
+                        <button onclick="goToLogin('student')" class="text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-900 hover:bg-pink-100">Pinjam</button>
+                      </div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          </main>
+
+          <footer class="bg-white border-t border-purple-100 py-5">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-purple-800/75">
+              <span class="font-bold">PerpusKita — Sistem Informasi Manajemen Perpustakaan Sekolah</span>
+              <div class="flex items-center gap-4">
+                <button onclick="openCloudSettingsModal()" class="font-bold text-purple-700 hover:underline">Database & Cloud SQL</button>
+                <button onclick="resetDemoData()" class="font-bold text-pink-600 hover:underline">Reset Data Demo</button>
+              </div>
+            </div>
+          </footer>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // LOGIN PAGE
+    // ============================================================================
+    function renderLoginPage() {
+      const isAdmin = appState.loginPresetRole === 'admin';
+      const defaultEmail = isAdmin ? 'admin@perpuskita.sch.id' : 'andi@siswa.sch.id';
+      const defaultPass = isAdmin ? 'admin123' : 'siswa123';
+
+      return `
+        <div class="min-h-screen pastel-hero-bg flex flex-col justify-center py-8 px-4">
+          <div class="max-w-md w-full mx-auto">
+            <button onclick="goToLanding()" class="inline-flex items-center gap-2 text-xs font-bold text-purple-900 bg-white px-4 py-2 rounded-full border border-purple-100 shadow-xs mb-4">
+              <i data-lucide="arrow-left" class="w-4 h-4"></i> Kembali
+            </button>
+
+            <div class="bg-white rounded-[32px] p-6 sm:p-8 border border-purple-100 shadow-soft">
+              <div class="text-center mb-5">
+                <div class="inline-flex justify-center mb-2">${SVG_ASSETS.logo(48)}</div>
+                <h1 class="text-2xl font-extrabold text-purple-950">Masuk PerpusKita</h1>
+                <div class="mt-1.5">${renderConnectionBadge()}</div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 p-1.5 bg-purple-50 rounded-2xl mb-5">
+                <button type="button" onclick="goToLogin('student')" class="py-2 rounded-xl text-xs font-extrabold transition ${!isAdmin ? 'bg-white text-purple-950 shadow-xs' : 'text-purple-700'}">
+                  Siswa
+                </button>
+                <button type="button" onclick="goToLogin('admin')" class="py-2 rounded-xl text-xs font-extrabold transition ${isAdmin ? 'bg-white text-purple-950 shadow-xs' : 'text-purple-700'}">
+                  Admin / Petugas
+                </button>
+              </div>
+
+              <form onsubmit="handleLoginSubmit(event)" class="space-y-4">
+                <div>
+                  <label class="block text-xs font-extrabold text-purple-950 mb-1">Email / Username</label>
+                  <input id="login-username" type="text" required value="${defaultEmail}" class="w-full px-4 py-3 rounded-2xl border border-purple-200 bg-purple-50/30 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-purple-400" />
+                </div>
+                <div>
+                  <label class="block text-xs font-extrabold text-purple-950 mb-1">Password</label>
+                  <input id="login-password" type="password" required value="${defaultPass}" class="w-full px-4 py-3 rounded-2xl border border-purple-200 bg-purple-50/30 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-purple-400" />
+                </div>
+                <button type="submit" class="w-full py-3.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold text-sm shadow-pastel hover:opacity-95 transition">
+                  Masuk Sekarang
+                </button>
+              </form>
+
+              <div class="mt-5 pt-4 border-t border-purple-100 space-y-2">
+                <p class="text-[11px] font-extrabold text-purple-700 uppercase">Isi Cepat Akun Demo:</p>
+                <button type="button" onclick="fillDemoLogin('admin@perpuskita.sch.id', 'admin123')" class="w-full text-left p-2.5 rounded-2xl bg-pink-50 hover:bg-pink-100 border border-pink-200 text-xs flex justify-between items-center">
+                  <span><strong>👩‍🏫 Admin:</strong> admin@perpuskita.sch.id</span>
+                  <span class="font-bold text-pink-600">Isi</span>
+                </button>
+                <button type="button" onclick="fillDemoLogin('andi@siswa.sch.id', 'siswa123')" class="w-full text-left p-2.5 rounded-2xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs flex justify-between items-center">
+                  <span><strong>🧑‍🎓 Siswa:</strong> andi@siswa.sch.id</span>
+                  <span class="font-bold text-purple-700">Isi</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // NOTIFIKASI LONCENG
+    // ============================================================================
+    function renderNotificationBell() {
+      const userNotifs = db.notifications.filter(n => n.targetUserId === currentUser.id).slice(0, 8);
+      const unread = userNotifs.filter(n => !n.read).length;
+
+      return `
+        <div class="relative">
+          <button onclick="appState.notifDropdownOpen = !appState.notifDropdownOpen; renderApp();" class="relative p-2.5 rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-900">
+            <i data-lucide="bell" class="w-5 h-5"></i>
+            ${unread > 0 ? `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-pink-500 text-white text-[10px] font-extrabold flex items-center justify-center">${unread}</span>` : ''}
+          </button>
+          ${appState.notifDropdownOpen ? `
+            <div class="absolute right-0 mt-2 w-80 bg-white rounded-3xl shadow-2xl border border-purple-100 z-50 overflow-hidden">
+              <div class="p-3.5 bg-purple-50 border-b border-purple-100 flex items-center justify-between">
+                <span class="font-extrabold text-xs text-purple-950">Notifikasi (${unread} baru)</span>
+                ${unread > 0 ? `<button onclick="db.notifications.forEach(n=>{if(n.targetUserId===currentUser.id)n.read=true}); saveDatabase(['notifications']); renderApp();" class="text-[11px] font-bold text-pink-600">Tandai dibaca</button>` : ''}
+              </div>
+              <div class="max-h-72 overflow-y-auto divide-y divide-purple-50">
+                ${userNotifs.length === 0 ? `<div class="p-5 text-center text-xs text-purple-700/70">Tidak ada notifikasi.</div>` : userNotifs.map(n => `
+                  <div class="p-3 ${n.read ? 'bg-white' : 'bg-pink-50/40'}">
+                    <p class="text-xs font-extrabold text-purple-950">${n.title}</p>
+                    <p class="text-[11px] text-purple-800/80 mt-0.5">${n.message}</p>
+                    <span class="text-[10px] text-purple-500 font-semibold">${formatDateIndo(n.date)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // PORTAL SISWA
+    // ============================================================================
+    function getStudentProfile() {
+      return db.students.find(s => s.id === currentUser.studentId) || db.students[0];
+    }
+
+    function renderStudentApp() {
+      const student = getStudentProfile();
+      const navItems = [
+        { id: 'dashboard', label: 'Beranda', icon: 'home' },
+        { id: 'catalog', label: 'Katalog Buku', icon: 'book-open' },
+        { id: 'history', label: 'Riwayat', icon: 'clock' },
+        { id: 'profile', label: 'Profil', icon: 'user' }
+      ];
+
+      let bodyHtml = '';
+      if (appState.studentTab === 'dashboard') bodyHtml = renderStudentDashboard(student);
+      else if (appState.studentTab === 'catalog') bodyHtml = renderStudentCatalog();
+      else if (appState.studentTab === 'history') bodyHtml = renderStudentHistory(student);
+      else if (appState.studentTab === 'profile') bodyHtml = renderStudentProfile(student);
+
+      return `
+        <div class="min-h-screen flex flex-col lg:flex-row bg-white">
+          <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-purple-50/40 border-r border-purple-100 p-5 justify-between z-30">
+            <div>
+              <div class="flex items-center gap-2.5 mb-7">
+                ${SVG_ASSETS.logo(36)}
+                <div>
+                  <span class="font-display font-extrabold text-lg text-purple-950">Perpus<span class="text-pink-500">Kita</span></span>
+                  <span class="block text-[10px] font-bold text-purple-600">Portal Siswa</span>
+                </div>
+              </div>
+              <nav class="space-y-1.5">
+                ${navItems.map(i => `
+                  <button onclick="appState.studentTab='${i.id}'; appState.notifDropdownOpen=false; renderApp();" class="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition ${appState.studentTab === i.id ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-pastel' : 'text-purple-900 hover:bg-purple-100/70'}">
+                    <i data-lucide="${i.icon}" class="w-4 h-4"></i> ${i.label}
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+            <div class="space-y-2.5 pt-4 border-t border-purple-100">
+              <div class="p-3 rounded-2xl bg-white border border-purple-100 flex items-center gap-2.5">
+                <span class="text-xl">${student.avatar}</span>
+                <div class="overflow-hidden">
+                  <p class="text-xs font-extrabold text-purple-950 truncate">${student.fullName}</p>
+                  <p class="text-[10px] font-bold text-purple-600">${student.className}</p>
+                </div>
+              </div>
+              <button onclick="handleLogout()" class="w-full py-2.5 rounded-2xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100">Keluar</button>
+            </div>
+          </aside>
+
+          <div class="flex-1 lg:pl-64 flex flex-col pb-20 lg:pb-6">
+            <header class="sticky top-0 z-20 glass-nav px-4 sm:px-8 py-3 flex items-center justify-between">
+              <div class="flex items-center gap-2 lg:hidden">
+                ${SVG_ASSETS.logo(32)}
+                <span class="font-display font-extrabold text-base text-purple-950">Perpus<span class="text-pink-500">Kita</span></span>
+              </div>
+              <div class="hidden lg:flex items-center gap-3">
+                <h2 class="text-base font-extrabold text-purple-950">${navItems.find(x => x.id === appState.studentTab)?.label}</h2>
+                ${renderConnectionBadge()}
+              </div>
+              <div class="flex items-center gap-2.5">
+                ${renderNotificationBell()}
+                <button onclick="handleLogout()" class="lg:hidden p-2 rounded-xl bg-rose-50 text-rose-600"><i data-lucide="log-out" class="w-4 h-4"></i></button>
+              </div>
+            </header>
+
+            <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6">${bodyHtml}</main>
+          </div>
+
+          <nav class="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-purple-100 px-2 py-2 flex justify-around z-30">
+            ${navItems.map(i => `
+              <button onclick="appState.studentTab='${i.id}'; renderApp();" class="flex flex-col items-center gap-1 px-3 py-1 rounded-xl ${appState.studentTab === i.id ? 'text-pink-600 bg-pink-50 font-extrabold' : 'text-purple-800/70 font-semibold'}">
+                <i data-lucide="${i.icon}" class="w-5 h-5"></i>
+                <span class="text-[10px]">${i.label}</span>
+              </button>
+            `).join('')}
+          </nav>
+        </div>
+      `;
+    }
+
+    function renderStudentDashboard(student) {
+      const myTrx = db.borrow_transactions.filter(t => t.studentId === student.id);
+      const myReq = db.borrow_requests.filter(r => r.studentId === student.id && r.status === 'Menunggu Persetujuan');
+      const activeLoans = myTrx.filter(t => t.status === 'Sedang Dipinjam' || t.status === 'Terlambat');
+      const overdueLoans = activeLoans.filter(t => t.status === 'Terlambat');
+      const nearest = [...activeLoans].sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+      const nearestBook = nearest ? db.books.find(b => b.id === nearest.bookId) : null;
+
+      const activeBooks = db.books.filter(b => !b.deleted);
+      const popularBooks = [...activeBooks].sort((a, b) => b.borrowCount - a.borrowCount).slice(0, 4);
+
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[32px] bg-gradient-to-r from-purple-100 via-purple-50 to-pink-100 p-6 border border-purple-200/70 flex flex-col md:flex-row items-center justify-between gap-5">
+            <div class="space-y-2.5 text-center md:text-left flex-1">
+              <span class="inline-block px-3 py-1 rounded-full bg-white text-purple-900 text-xs font-extrabold">👋 Halo, ${student.fullName}!</span>
+              <h1 class="text-2xl sm:text-3xl font-extrabold text-purple-950">Mau Baca Buku Apa Hari Ini?</h1>
+              <p class="text-xs text-purple-900/80">Kelas <strong>${student.className}</strong> • NIS <strong>${student.nis}</strong></p>
+              <form onsubmit="event.preventDefault(); appState.catalogSearch=document.getElementById('sq-search').value; appState.studentTab='catalog'; renderApp();" class="pt-2 flex gap-2 max-w-md mx-auto md:mx-0">
+                <input id="sq-search" type="text" placeholder="Cari judul buku atau penulis..." class="flex-1 px-4 py-2.5 rounded-full bg-white border border-purple-200 text-xs font-semibold focus:outline-none" />
+                <button type="submit" class="px-5 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-extrabold">Cari</button>
+              </form>
+            </div>
+            <div>${SVG_ASSETS.readingBanner()}</div>
+          </div>
+
+          ${overdueLoans.length > 0 ? `
+            <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3">
+              <p class="text-xs font-extrabold text-rose-900">⚠️ Anda memiliki ${overdueLoans.length} peminjaman yang melewati batas waktu pengembalian!</p>
+              <button onclick="appState.studentTab='history'; renderApp();" class="px-3.5 py-1.5 rounded-full bg-rose-600 text-white text-xs font-bold shrink-0">Cek Riwayat</button>
+            </div>
+          ` : ''}
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft">
+              <p class="text-xs font-bold text-purple-700">Sedang Dipinjam</p>
+              <p class="text-2xl font-extrabold text-purple-950 mt-1">${activeLoans.length} <span class="text-xs font-semibold text-purple-500">/ Maks ${MAX_BORROW_LIMIT}</span></p>
+            </div>
+            <div class="bg-white rounded-3xl p-4 border border-pink-100 shadow-soft">
+              <p class="text-xs font-bold text-purple-700">Menunggu Persetujuan</p>
+              <p class="text-2xl font-extrabold text-pink-600 mt-1">${myReq.length} <span class="text-xs font-semibold text-purple-500">Pengajuan</span></p>
+            </div>
+            <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft">
+              <p class="text-xs font-bold text-purple-700">Pengembalian Terdekat</p>
+              <p class="text-sm font-extrabold text-purple-950 mt-1.5 truncate">${nearest ? `${formatDateIndo(nearest.dueDate)} (${nearestBook?.title || ''})` : 'Tidak ada tanggungan'}</p>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-base font-extrabold text-purple-950">🔥 Buku Populer & Rekomendasi</h3>
+              <button onclick="appState.studentTab='catalog'; renderApp();" class="text-xs font-bold text-pink-600">Semua Katalog →</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              ${popularBooks.map(b => `
+                <div onclick="openBookDetailModal('${b.id}')" class="cursor-pointer bg-white rounded-3xl p-3.5 border border-purple-100 shadow-soft hover:-translate-y-1 transition">
+                  ${renderBookCover(b, 'h-36')}
+                  <h4 class="font-extrabold text-xs text-purple-950 mt-2.5 line-clamp-1">${b.title}</h4>
+                  <p class="text-[11px] text-purple-700/75">${b.author}</p>
+                  <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-purple-50 text-[11px]">
+                    <span class="font-bold ${b.stock > 0 ? 'text-emerald-600' : 'text-rose-500'}">Stok: ${b.stock}</span>
+                    <span class="font-extrabold text-purple-700">Pinjam →</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentCatalog() {
+      let books = db.books.filter(b => !b.deleted);
+      if (appState.catalogSearch.trim()) {
+        const q = appState.catalogSearch.toLowerCase();
+        books = books.filter(b => b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q));
+      }
+      if (appState.catalogCategory !== 'Semua') books = books.filter(b => b.category === appState.catalogCategory);
+      if (appState.catalogOnlyAvailable) books = books.filter(b => b.stock > 0);
+      if (appState.catalogSort === 'title_asc') books.sort((a, b) => a.title.localeCompare(b.title));
+      else books.sort((a, b) => b.year - a.year);
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <input type="text" value="${appState.catalogSearch}" oninput="appState.catalogSearch=this.value; renderApp();" placeholder="Cari judul atau penulis..." class="md:col-span-5 px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-semibold" />
+              <select onchange="appState.catalogCategory=this.value; renderApp();" class="md:col-span-4 px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-bold">
+                <option value="Semua">Semua Kategori</option>
+                ${db.categories.map(c => `<option value="${c.name}" ${appState.catalogCategory === c.name ? 'selected' : ''}>${c.name}</option>`).join('')}
+              </select>
+              <select onchange="appState.catalogSort=this.value; renderApp();" class="md:col-span-3 px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-bold">
+                <option value="newest" ${appState.catalogSort === 'newest' ? 'selected' : ''}>Terbaru</option>
+                <option value="title_asc" ${appState.catalogSort === 'title_asc' ? 'selected' : ''}>Judul A - Z</option>
+              </select>
+            </div>
+            <label class="inline-flex items-center gap-2 text-xs font-bold text-purple-900 cursor-pointer">
+              <input type="checkbox" ${appState.catalogOnlyAvailable ? 'checked' : ''} onchange="appState.catalogOnlyAvailable=this.checked; renderApp();" />
+              Hanya tampilkan buku tersedia (stok > 0)
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            ${books.map(b => `
+              <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft flex flex-col justify-between">
+                <div>
+                  <div onclick="openBookDetailModal('${b.id}')" class="cursor-pointer">${renderBookCover(b, 'h-44')}</div>
+                  <span class="inline-block mt-2.5 text-[10px] font-bold text-purple-700 bg-purple-50 px-2.5 py-0.5 rounded-full">${b.category}</span>
+                  <h3 class="font-extrabold text-sm text-purple-950 mt-1.5 line-clamp-2">${b.title}</h3>
+                  <p class="text-xs text-purple-800/75 mt-0.5">${b.author} (${b.year})</p>
+                </div>
+                <div class="mt-4 pt-3 border-t border-purple-50 flex items-center justify-between">
+                  <span class="text-xs font-extrabold ${b.stock > 0 ? 'text-emerald-600' : 'text-rose-500'}">${b.stock > 0 ? `Tersedia (${b.stock})` : 'Stok Habis'}</span>
+                  <button onclick="openBookDetailModal('${b.id}')" class="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-bold">Detail</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function openBookDetailModal(bookId) {
+      const book = db.books.find(b => b.id === bookId);
+      if (!book) return;
+      const student = getStudentProfile();
+
+      const activeCount = db.borrow_transactions.filter(t => t.studentId === student.id && (t.status === 'Sedang Dipinjam' || t.status === 'Terlambat')).length;
+      const pendingCount = db.borrow_requests.filter(r => r.studentId === student.id && r.status === 'Menunggu Persetujuan').length;
+      const dupReq = db.borrow_requests.some(r => r.studentId === student.id && r.bookId === book.id && r.status === 'Menunggu Persetujuan');
+      const dupTrx = db.borrow_transactions.some(t => t.studentId === student.id && t.bookId === book.id && (t.status === 'Sedang Dipinjam' || t.status === 'Terlambat'));
+
+      let reason = '';
+      if (book.stock <= 0) reason = 'Stok buku ini sedang kosong / tidak tersedia.';
+      else if (dupTrx) reason = 'Anda sedang meminjam buku ini.';
+      else if (dupReq) reason = 'Pengajuan Anda untuk buku ini sedang menunggu persetujuan.';
+      else if (activeCount + pendingCount >= MAX_BORROW_LIMIT) reason = `Batas maksimal pinjam adalah ${MAX_BORROW_LIMIT} buku.`;
+
+      openModal(`
+        <div class="p-6">
+          <div class="flex items-center justify-between pb-3 border-b border-purple-100">
+            <span class="text-xs font-extrabold text-pink-600 uppercase">Detail Buku</span>
+            <button onclick="closeModal()" class="p-1.5 rounded-full bg-purple-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-5 py-4">
+            <div class="sm:col-span-5">${renderBookCover(book, 'h-56')}</div>
+            <div class="sm:col-span-7 space-y-2.5">
+              <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">${book.category} • ${book.rack}</span>
+              <h3 class="text-xl font-extrabold text-purple-950">${book.title}</h3>
+              <p class="text-xs text-purple-800">Penulis: <strong>${book.author}</strong> • Penerbit: <strong>${book.publisher}</strong> (${book.year})</p>
+              <p class="text-xs font-extrabold ${book.stock > 0 ? 'text-emerald-600' : 'text-rose-600'}">Stok Tersedia: ${book.stock} eksemplar</p>
+              <p class="text-xs text-purple-900/80 leading-relaxed pt-1">${book.description}</p>
+            </div>
+          </div>
+          ${reason ? `
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold mb-3">${reason}</div>
+            <div class="flex justify-end"><button onclick="closeModal()" class="px-5 py-2 rounded-full bg-purple-100 text-purple-950 text-xs font-bold">Tutup</button></div>
+          ` : `
+            <div class="pt-3 border-t border-purple-100 flex flex-col sm:flex-row gap-2.5 justify-end">
+              <input id="borrow-notes" type="text" placeholder="Catatan pengajuan (opsional)..." class="flex-1 px-4 py-2 rounded-full border border-purple-200 text-xs" />
+              <button onclick="submitBorrowRequest('${book.id}')" class="px-6 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-extrabold shadow-pastel">Ajukan Peminjaman</button>
+            </div>
+          `}
+        </div>
+      `);
+    }
+
+    function submitBorrowRequest(bookId) {
+      const student = getStudentProfile();
+      const book = db.books.find(b => b.id === bookId);
+      if (!student || !book || book.stock <= 0) return;
+
+      const notes = document.getElementById('borrow-notes')?.value.trim() || '-';
+      const newReq = {
+        id: 'REQ-' + Math.floor(1000 + Math.random() * 9000),
+        studentId: student.id,
+        bookId: book.id,
+        requestDate: getTodayISO(),
+        status: 'Menunggu Persetujuan',
+        notes
+      };
+      db.borrow_requests.unshift(newReq);
+      pushNotification('student', currentUser.id, 'Pengajuan Terkirim', `Pengajuan "${book.title}" menunggu persetujuan admin.`, 'success');
+      pushNotification('admin', 'USR-001', 'Pengajuan Baru', `${student.fullName} (${student.className}) mengajukan "${book.title}".`, 'info');
+      saveDatabase(['borrow_requests', 'notifications']);
+      closeModal();
+      showToast('Pengajuan peminjaman berhasil dikirim!', 'success');
+      renderApp();
+    }
+
+    function renderStudentHistory(student) {
+      const myReq = db.borrow_requests.filter(r => r.studentId === student.id && r.status !== 'Disetujui');
+      const myTrx = db.borrow_transactions.filter(t => t.studentId === student.id);
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+            <h3 class="text-base font-extrabold text-purple-950 mb-3">Status Pengajuan Peminjaman</h3>
+            ${myReq.length === 0 ? `<p class="text-xs text-purple-700/70">Tidak ada pengajuan menunggu/ditolak.</p>` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                  <thead><tr class="border-b border-purple-100 text-purple-600 uppercase text-[11px]"><th class="py-2.5 px-3">Kode</th><th class="py-2.5 px-3">Buku</th><th class="py-2.5 px-3">Tanggal</th><th class="py-2.5 px-3">Status</th></tr></thead>
+                  <tbody class="divide-y divide-purple-50">
+                    ${myReq.map(r => {
+                      const b = db.books.find(x => x.id === r.bookId);
+                      return `<tr><td class="py-3 px-3 font-bold">${r.id}</td><td class="py-3 px-3 font-extrabold">${b ? b.title : '-'}</td><td class="py-3 px-3">${formatDateIndo(r.requestDate)}</td><td class="py-3 px-3">${renderStatusBadge(r.status)}</td></tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+            <h3 class="text-base font-extrabold text-purple-950 mb-3">Riwayat Transaksi Peminjaman</h3>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead>
+                  <tr class="border-b border-purple-100 text-purple-600 uppercase text-[11px]">
+                    <th class="py-2.5 px-3">No. TRX</th><th class="py-2.5 px-3">Judul Buku</th><th class="py-2.5 px-3">Tgl Pinjam</th><th class="py-2.5 px-3">Batas Kembali</th><th class="py-2.5 px-3">Tgl Kembali</th><th class="py-2.5 px-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-purple-50">
+                  ${myTrx.map(t => {
+                    const b = db.books.find(x => x.id === t.bookId);
+                    return `
+                      <tr>
+                        <td class="py-3 px-3 font-bold">${t.id}</td>
+                        <td class="py-3 px-3 font-extrabold">${b ? b.title : 'Arsip Buku'}</td>
+                        <td class="py-3 px-3">${formatDateIndo(t.borrowDate)}</td>
+                        <td class="py-3 px-3 font-bold ${t.status === 'Terlambat' ? 'text-rose-600' : ''}">${formatDateIndo(t.dueDate)}</td>
+                        <td class="py-3 px-3">${formatDateIndo(t.returnDate)}</td>
+                        <td class="py-3 px-3">${renderStatusBadge(t.status)}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStudentProfile(student) {
+      const avatars = ['🧑‍🎓', '👩‍🎓', '👦', '👧', '🤓', '🦊', '🐰', '🐼'];
+      return `
+        <div class="max-w-xl mx-auto bg-white rounded-3xl p-6 border border-purple-100 shadow-soft space-y-5">
+          <div class="flex items-center gap-4 pb-4 border-b border-purple-100">
+            <div class="w-16 h-16 rounded-2xl bg-purple-100 flex items-center justify-center text-3xl">${student.avatar}</div>
+            <div>
+              <h3 class="text-lg font-extrabold text-purple-950">${student.fullName}</h3>
+              <p class="text-xs font-bold text-pink-600">${student.className} • NIS ${student.nis}</p>
+            </div>
+          </div>
+          <form onsubmit="event.preventDefault(); student.fullName=document.getElementById('p-name').value; student.className=document.getElementById('p-class').value; student.avatar=document.querySelector('input[name=av]:checked').value; currentUser.name=student.fullName; const np=document.getElementById('p-pass').value; if(np){currentUser.password=np; currentUser.altPassword=np;} saveDatabase(['students','users']); showToast('Profil diperbarui!','success'); renderApp();" class="space-y-4">
+            <div>
+              <label class="block text-xs font-extrabold mb-1.5">Avatar</label>
+              <div class="flex flex-wrap gap-2">
+                ${avatars.map(a => `<label class="cursor-pointer"><input type="radio" name="av" value="${a}" ${student.avatar === a ? 'checked' : ''} class="peer sr-only" /><span class="w-10 h-10 rounded-xl border-2 border-purple-100 peer-checked:border-pink-500 flex items-center justify-center text-lg">${a}</span></label>`).join('')}
+              </div>
+            </div>
+            <div><label class="block text-xs font-extrabold mb-1">Nama Lengkap</label><input id="p-name" type="text" required value="${student.fullName}" class="w-full px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-bold" /></div>
+            <div><label class="block text-xs font-extrabold mb-1">Kelas</label><input id="p-class" type="text" required value="${student.className}" class="w-full px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-bold" /></div>
+            <div><label class="block text-xs font-extrabold mb-1">Password Baru (Opsional)</label><input id="p-pass" type="password" placeholder="Kosongkan jika tetap" class="w-full px-4 py-2.5 rounded-2xl border border-purple-200 text-xs" /></div>
+            <button type="submit" class="w-full py-3 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold text-xs">Simpan Profil</button>
+          </form>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // PORTAL ADMIN
+    // ============================================================================
+    function renderAdminApp() {
+      const pendingCount = db.borrow_requests.filter(r => r.status === 'Menunggu Persetujuan').length;
+      const overdueCount = db.borrow_transactions.filter(t => t.status === 'Terlambat').length;
+
+      const navItems = [
+        { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
+        { id: 'books', label: 'Data Buku', icon: 'book-copy' },
+        { id: 'students', label: 'Data Anggota', icon: 'users' },
+        { id: 'requests', label: 'Pengajuan', icon: 'inbox', badge: pendingCount },
+        { id: 'returns', label: 'Pengembalian', icon: 'rotate-ccw', badge: overdueCount },
+        { id: 'reports', label: 'Laporan', icon: 'file-spreadsheet' }
+      ];
+
+      let contentHtml = '';
+      if (appState.adminTab === 'dashboard') contentHtml = renderAdminDashboard();
+      else if (appState.adminTab === 'books') contentHtml = renderAdminBooks();
+      else if (appState.adminTab === 'students') contentHtml = renderAdminStudents();
+      else if (appState.adminTab === 'requests') contentHtml = renderAdminRequests();
+      else if (appState.adminTab === 'returns') contentHtml = renderAdminReturns();
+      else if (appState.adminTab === 'reports') contentHtml = renderAdminReports();
+
+      return `
+        <div class="min-h-screen flex flex-col lg:flex-row bg-white">
+          <aside class="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 bg-purple-50/40 border-r border-purple-100 p-5 justify-between z-30 no-print">
+            <div>
+              <div class="flex items-center gap-2.5 mb-7">
+                ${SVG_ASSETS.logo(36)}
+                <div>
+                  <span class="font-display font-extrabold text-lg text-purple-950">Perpus<span class="text-pink-500">Kita</span></span>
+                  <span class="block text-[10px] font-bold text-pink-600">Panel Petugas Admin</span>
+                </div>
+              </div>
+              <nav class="space-y-1.5">
+                ${navItems.map(i => `
+                  <button onclick="appState.adminTab='${i.id}'; appState.notifDropdownOpen=false; renderApp();" class="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold transition ${appState.adminTab === i.id ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-pastel' : 'text-purple-900 hover:bg-purple-100/70'}">
+                    <span class="flex items-center gap-3"><i data-lucide="${i.icon}" class="w-4 h-4"></i> ${i.label}</span>
+                    ${i.badge > 0 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${appState.adminTab === i.id ? 'bg-white text-pink-600' : 'bg-pink-100 text-pink-700'}">${i.badge}</span>` : ''}
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+            <div class="space-y-2 pt-4 border-t border-purple-100">
+              <button onclick="openCloudSettingsModal()" class="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl text-xs font-extrabold text-purple-900 bg-purple-100 hover:bg-purple-200">
+                <i data-lucide="cloud" class="w-4 h-4 text-pink-500"></i> Cloud & SQL Setup
+              </button>
+              <button onclick="handleLogout()" class="w-full py-2.5 rounded-2xl text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100">Keluar</button>
+            </div>
+          </aside>
+
+          <div class="flex-1 lg:pl-68 flex flex-col pb-20 lg:pb-8">
+            <header class="sticky top-0 z-20 glass-nav px-4 sm:px-8 py-3 flex items-center justify-between no-print">
+              <div class="flex items-center gap-2 lg:hidden">
+                ${SVG_ASSETS.logo(32)}
+                <span class="font-display font-extrabold text-base text-purple-950">Admin<span class="text-pink-500">Perpus</span></span>
+              </div>
+              <div class="hidden lg:flex items-center gap-3">
+                <h2 class="text-base font-extrabold text-purple-950">${navItems.find(x => x.id === appState.adminTab)?.label}</h2>
+                ${renderConnectionBadge()}
+              </div>
+              <div class="flex items-center gap-2.5">
+                <button onclick="openCloudSettingsModal()" class="lg:hidden p-2 rounded-xl bg-purple-100 text-purple-900"><i data-lucide="cloud" class="w-4 h-4"></i></button>
+                ${renderNotificationBell()}
+                <button onclick="handleLogout()" class="lg:hidden p-2 rounded-xl bg-rose-50 text-rose-600"><i data-lucide="log-out" class="w-4 h-4"></i></button>
+              </div>
+            </header>
+
+            <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6">${contentHtml}</main>
+          </div>
+
+          <nav class="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-purple-100 px-1 py-2 flex justify-around z-30 no-print">
+            ${navItems.map(i => `
+              <button onclick="appState.adminTab='${i.id}'; renderApp();" class="relative flex flex-col items-center gap-1 px-2 py-1 rounded-xl ${appState.adminTab === i.id ? 'text-pink-600 bg-pink-50 font-extrabold' : 'text-purple-800/70 font-semibold'}">
+                <i data-lucide="${i.icon}" class="w-4 h-4"></i>
+                <span class="text-[9px]">${i.label}</span>
+                ${i.badge > 0 ? `<span class="absolute top-0 right-0.5 w-4 h-4 rounded-full bg-pink-500 text-white text-[9px] flex items-center justify-center">${i.badge}</span>` : ''}
+              </button>
+            `).join('')}
+          </nav>
+        </div>
+      `;
+    }
+
+    function renderAdminDashboard() {
+      const activeBooks = db.books.filter(b => !b.deleted);
+      const totalCopies = activeBooks.reduce((s, b) => s + Number(b.stock), 0);
+      const activeLoans = db.borrow_transactions.filter(t => t.status === 'Sedang Dipinjam' || t.status === 'Terlambat').length;
+      const totalReturned = db.borrow_transactions.filter(t => t.status === 'Selesai Dikembalikan').length;
+      const pendingRequests = db.borrow_requests.filter(r => r.status === 'Menunggu Persetujuan');
+      const overdueLoans = db.borrow_transactions.filter(t => t.status === 'Terlambat');
+      const lowStock = activeBooks.filter(b => b.stock <= 2);
+
+      const stats = [
+        { label: 'Total Stok Buku', val: totalCopies, bg: 'bg-purple-100 text-purple-700' },
+        { label: 'Total Judul', val: activeBooks.length, bg: 'bg-pink-100 text-pink-700' },
+        { label: 'Total Anggota', val: db.students.length, bg: 'bg-indigo-100 text-indigo-700' },
+        { label: 'Dipinjam Aktif', val: activeLoans, bg: 'bg-sky-100 text-sky-700' },
+        { label: 'Dikembalikan', val: totalReturned, bg: 'bg-emerald-100 text-emerald-700' },
+        { label: 'Menunggu ACC', val: pendingRequests.length, bg: 'bg-amber-100 text-amber-700' },
+        { label: 'Terlambat', val: overdueLoans.length, bg: 'bg-rose-100 text-rose-700' }
+      ];
+
+      return `
+        <div class="space-y-6">
+          <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
+            ${stats.map(s => `
+              <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft">
+                <span class="inline-block px-2.5 py-1 rounded-xl text-xs font-extrabold ${s.bg}">${s.val}</span>
+                <p class="text-xs font-bold text-purple-900 mt-2">${s.label}</p>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-7 bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+              <h3 class="text-sm font-extrabold text-purple-950 mb-3">Grafik Peminjaman Bulanan</h3>
+              <div class="h-56"><canvas id="chart-monthly"></canvas></div>
+            </div>
+            <div class="lg:col-span-5 bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+              <h3 class="text-sm font-extrabold text-purple-950 mb-3">Kategori Buku</h3>
+              <div class="h-56"><canvas id="chart-categories"></canvas></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+              <div class="flex justify-between items-center mb-3">
+                <h3 class="text-sm font-extrabold text-purple-950">Pengajuan Menunggu Persetujuan</h3>
+                <button onclick="appState.adminTab='requests'; renderApp();" class="text-xs font-bold text-pink-600">Semua →</button>
+              </div>
+              <div class="space-y-2.5">
+                ${pendingRequests.length === 0 ? `<p class="text-xs text-purple-700/70">Tidak ada pengajuan baru.</p>` : pendingRequests.slice(0, 4).map(r => {
+                  const s = db.students.find(x => x.id === r.studentId);
+                  const b = db.books.find(x => x.id === r.bookId);
+                  return `
+                    <div class="p-3 rounded-2xl bg-purple-50/60 flex items-center justify-between gap-2">
+                      <div class="overflow-hidden">
+                        <p class="text-xs font-extrabold truncate">${s?.fullName || '-'} (${s?.className || '-'})</p>
+                        <p class="text-[11px] text-purple-800 truncate">${b?.title || '-'}</p>
+                      </div>
+                      <div class="flex gap-1 shrink-0">
+                        <button onclick="approveBorrowRequest('${r.id}')" class="px-2.5 py-1 rounded-full bg-emerald-500 text-white text-[11px] font-bold">Setujui</button>
+                        <button onclick="rejectBorrowRequest('${r.id}')" class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">Tolak</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-5 border border-purple-100 shadow-soft">
+              <h3 class="text-sm font-extrabold text-purple-950 mb-3">Buku Stok Menipis (≤ 2)</h3>
+              <div class="space-y-2">
+                ${lowStock.map(b => `
+                  <div class="p-3 rounded-2xl bg-pink-50/60 flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-purple-950 truncate pr-2">${b.title}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${b.stock === 0 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}">Sisa ${b.stock}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function initAdminCharts() {
+      const c1 = document.getElementById('chart-monthly');
+      const c2 = document.getElementById('chart-categories');
+      if (!c1 || !c2) return;
+      if (chartInstances.m) chartInstances.m.destroy();
+      if (chartInstances.c) chartInstances.c.destroy();
+
+      chartInstances.m = new Chart(c1, {
+        type: 'bar',
+        data: {
+          labels: ['Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'],
+          datasets: [{ data: [14, 22, 19, 28, 25, db.borrow_transactions.length + 10], backgroundColor: ['#C084FC', '#F472B6', '#A78BFA', '#FB7185', '#C084FC', '#7C3AED'], borderRadius: 10 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      const activeBooks = db.books.filter(b => !b.deleted);
+      chartInstances.c = new Chart(c2, {
+        type: 'doughnut',
+        data: {
+          labels: db.categories.map(c => c.name),
+          datasets: [{ data: db.categories.map(c => activeBooks.filter(b => b.category === c.name).length), backgroundColor: ['#8B5CF6', '#F472B6', '#C084FC', '#FB7185', '#6366F1', '#FBBF24'] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } } }
+      });
+    }
+
+    // CRUD Buku Admin
+    let tempCoverData = '';
+    function renderAdminBooks() {
+      let books = db.books.filter(b => !b.deleted);
+      if (appState.adminBookSearch.trim()) {
+        const q = appState.adminBookSearch.toLowerCase();
+        books = books.filter(b => b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q) || b.code.toLowerCase().includes(q));
+      }
+      return `
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft flex flex-col sm:flex-row justify-between gap-3">
+            <input type="text" value="${appState.adminBookSearch}" oninput="appState.adminBookSearch=this.value; renderApp();" placeholder="Cari buku..." class="px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-semibold flex-1 max-w-md" />
+            <button onclick="openBookFormModal()" class="px-5 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-extrabold shadow-pastel">+ Tambah Buku</button>
+          </div>
+          <div class="bg-white rounded-3xl border border-purple-100 shadow-soft overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead><tr class="bg-purple-50 border-b border-purple-100 text-purple-700 uppercase text-[11px]"><th class="p-3.5">Kode</th><th class="p-3.5">Judul & Penulis</th><th class="p-3.5">Kategori</th><th class="p-3.5">Rak</th><th class="p-3.5">Stok</th><th class="p-3.5 text-right">Aksi</th></tr></thead>
+              <tbody class="divide-y divide-purple-50">
+                ${books.map(b => `
+                  <tr>
+                    <td class="p-3.5 font-bold">${b.code}</td>
+                    <td class="p-3.5"><p class="font-extrabold text-purple-950">${b.title}</p><p class="text-purple-700/75">${b.author} (${b.year})</p></td>
+                    <td class="p-3.5">${b.category}</td>
+                    <td class="p-3.5">${b.rack}</td>
+                    <td class="p-3.5 font-extrabold">${b.stock}</td>
+                    <td class="p-3.5 text-right space-x-1 whitespace-nowrap">
+                      <button onclick="openBookFormModal('${b.id}')" class="px-2.5 py-1.5 rounded-xl bg-purple-100 text-purple-800 font-bold">Edit</button>
+                      <button onclick="b=db.books.find(x=>x.id==='${b.id}'); if(b){b.deleted=true; saveDatabase(['books']); showToast('Buku dihapus','info'); renderApp();}" class="px-2.5 py-1.5 rounded-xl bg-rose-100 text-rose-700 font-bold">Hapus</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openBookFormModal(bookId = null) {
+      const b = bookId ? db.books.find(x => x.id === bookId) : null;
+      tempCoverData = b?.coverUrl || '';
+      openModal(`
+        <div class="p-6">
+          <div class="flex justify-between items-center pb-3 border-b border-purple-100">
+            <h3 class="text-base font-extrabold">${b ? 'Edit Buku' : 'Tambah Buku Baru'}</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-full bg-purple-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <form onsubmit="saveBookForm(event, '${b ? b.id : ''}')" class="space-y-3 pt-4 text-xs">
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="font-extrabold block mb-1">Kode Buku</label><input id="fb-code" required value="${b ? b.code : 'PK-' + Math.floor(100+Math.random()*900)}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Kategori</label><select id="fb-cat" class="w-full px-3 py-2 rounded-xl border border-purple-200">${db.categories.map(c => `<option value="${c.name}" ${b && b.category === c.name ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
+            </div>
+            <div><label class="font-extrabold block mb-1">Judul Buku</label><input id="fb-title" required value="${b ? b.title : ''}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+            <div class="grid grid-cols-3 gap-3">
+              <div><label class="font-extrabold block mb-1">Penulis</label><input id="fb-author" required value="${b ? b.author : ''}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Penerbit</label><input id="fb-pub" required value="${b ? b.publisher : ''}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Tahun</label><input id="fb-year" type="number" required value="${b ? b.year : 2024}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="font-extrabold block mb-1">Stok</label><input id="fb-stock" type="number" min="0" required value="${b ? b.stock : 3}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Lokasi Rak</label><input id="fb-rack" required value="${b ? b.rack : 'Rak A-01'}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+            </div>
+            <div><label class="font-extrabold block mb-1">Unggah Sampul (Opsional)</label><input type="file" accept="image/*" onchange="const r=new FileReader(); r.onload=e=>{tempCoverData=e.target.result}; if(this.files[0]) r.readAsDataURL(this.files[0]);" class="w-full" /></div>
+            <div><label class="font-extrabold block mb-1">Deskripsi</label><textarea id="fb-desc" rows="2" class="w-full px-3 py-2 rounded-xl border border-purple-200">${b ? b.description : ''}</textarea></div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-full border border-purple-200 font-bold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold">Simpan</button>
+            </div>
+          </form>
+        </div>
+      `);
+    }
+
+    function saveBookForm(e, id) {
+      e.preventDefault();
+      const data = {
+        code: document.getElementById('fb-code').value.trim(),
+        category: document.getElementById('fb-cat').value,
+        title: document.getElementById('fb-title').value.trim(),
+        author: document.getElementById('fb-author').value.trim(),
+        publisher: document.getElementById('fb-pub').value.trim(),
+        year: parseInt(document.getElementById('fb-year').value, 10) || 2024,
+        stock: Math.max(0, parseInt(document.getElementById('fb-stock').value, 10) || 0),
+        rack: document.getElementById('fb-rack').value.trim(),
+        description: document.getElementById('fb-desc').value.trim(),
+        coverUrl: tempCoverData
+      };
+      if (id) {
+        const idx = db.books.findIndex(x => x.id === id);
+        if (idx !== -1) db.books[idx] = { ...db.books[idx], ...data };
+      } else {
+        db.books.unshift({ id: 'BK-' + Date.now(), ...data, borrowCount: 0, deleted: false });
+      }
+      saveDatabase(['books']);
+      closeModal();
+      showToast('Data buku tersimpan!', 'success');
+      renderApp();
+    }
+
+    // CRUD Anggota Admin
+    function renderAdminStudents() {
+      let list = db.students;
+      if (appState.adminStudentSearch.trim()) {
+        const q = appState.adminStudentSearch.toLowerCase();
+        list = list.filter(s => s.fullName.toLowerCase().includes(q) || s.nis.includes(q) || s.className.toLowerCase().includes(q));
+      }
+      return `
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft flex flex-col sm:flex-row justify-between gap-3">
+            <input type="text" value="${appState.adminStudentSearch}" oninput="appState.adminStudentSearch=this.value; renderApp();" placeholder="Cari nama, NIS, atau kelas..." class="px-4 py-2.5 rounded-2xl border border-purple-200 text-xs font-semibold flex-1 max-w-md" />
+            <button onclick="openStudentFormModal()" class="px-5 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-extrabold shadow-pastel">+ Tambah Anggota</button>
+          </div>
+          <div class="bg-white rounded-3xl border border-purple-100 shadow-soft overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead><tr class="bg-purple-50 border-b border-purple-100 text-purple-700 uppercase text-[11px]"><th class="p-3.5">NIS</th><th class="p-3.5">Nama Siswa</th><th class="p-3.5">Kelas</th><th class="p-3.5">Email</th><th class="p-3.5">Status</th><th class="p-3.5 text-right">Aksi</th></tr></thead>
+              <tbody class="divide-y divide-purple-50">
+                ${list.map(s => `
+                  <tr>
+                    <td class="p-3.5 font-bold">${s.nis}</td>
+                    <td class="p-3.5 font-extrabold">${s.avatar} ${s.fullName}</td>
+                    <td class="p-3.5">${s.className}</td>
+                    <td class="p-3.5">${s.email}</td>
+                    <td class="p-3.5">${renderStatusBadge(s.status)}</td>
+                    <td class="p-3.5 text-right space-x-1 whitespace-nowrap">
+                      <button onclick="openStudentFormModal('${s.id}')" class="px-2.5 py-1.5 rounded-xl bg-purple-100 text-purple-800 font-bold">Edit</button>
+                      <button onclick="db.students=db.students.filter(x=>x.id!=='${s.id}'); saveDatabase(['students']); showToast('Anggota dihapus','info'); renderApp();" class="px-2.5 py-1.5 rounded-xl bg-rose-100 text-rose-700 font-bold">Hapus</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openStudentFormModal(studentId = null) {
+      const s = studentId ? db.students.find(x => x.id === studentId) : null;
+      openModal(`
+        <div class="p-6">
+          <div class="flex justify-between items-center pb-3 border-b border-purple-100">
+            <h3 class="text-base font-extrabold">${s ? 'Edit Anggota' : 'Tambah Anggota Baru'}</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-full bg-purple-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <form onsubmit="saveStudentForm(event, '${s ? s.id : ''}')" class="space-y-3 pt-4 text-xs">
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="font-extrabold block mb-1">NIS</label><input id="fs-nis" required value="${s ? s.nis : '202400' + (db.students.length+1)}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Kelas</label><input id="fs-class" required value="${s ? s.className : 'X IPA 1'}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+            </div>
+            <div><label class="font-extrabold block mb-1">Nama Lengkap</label><input id="fs-name" required value="${s ? s.fullName : ''}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="font-extrabold block mb-1">Email Login</label><input id="fs-email" type="email" required value="${s ? s.email : ''}" class="w-full px-3 py-2 rounded-xl border border-purple-200" /></div>
+              <div><label class="font-extrabold block mb-1">Status</label><select id="fs-status" class="w-full px-3 py-2 rounded-xl border border-purple-200"><option value="Aktif" ${!s || s.status==='Aktif'?'selected':''}>Aktif</option><option value="Nonaktif" ${s && s.status==='Nonaktif'?'selected':''}>Nonaktif</option></select></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-full border border-purple-200 font-bold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold">Simpan</button>
+            </div>
+          </form>
+        </div>
+      `);
+    }
+
+    function saveStudentForm(e, id) {
+      e.preventDefault();
+      const nis = document.getElementById('fs-nis').value.trim();
+      const className = document.getElementById('fs-class').value.trim();
+      const fullName = document.getElementById('fs-name').value.trim();
+      const email = document.getElementById('fs-email').value.trim().toLowerCase();
+      const status = document.getElementById('fs-status').value;
+
+      if (id) {
+        const s = db.students.find(x => x.id === id);
+        if (s) {
+          Object.assign(s, { nis, className, fullName, email, status });
+          const u = db.users.find(x => x.id === s.userId);
+          if (u) { u.name = fullName; u.username = email; }
+        }
+      } else {
+        const sid = 'STD-' + Date.now();
+        const uid = 'USR-' + Date.now();
+        db.students.push({ id: sid, userId: uid, nis, fullName, className, email, status, avatar: '🧑‍🎓' });
+        db.users.push({ id: uid, username: email, password: '123', altPassword: 'siswa123', role: 'student', studentId: sid, name: fullName, avatar: '🧑‍🎓' });
+      }
+      saveDatabase(['students', 'users']);
+      closeModal();
+      showToast('Data anggota tersimpan!', 'success');
+      renderApp();
+    }
+
+    // Persetujuan Pengajuan Admin
+    function renderAdminRequests() {
+      return `
+        <div class="bg-white rounded-3xl border border-purple-100 shadow-soft overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead><tr class="bg-purple-50 border-b border-purple-100 text-purple-700 uppercase text-[11px]"><th class="p-3.5">ID</th><th class="p-3.5">Siswa</th><th class="p-3.5">Buku & Stok</th><th class="p-3.5">Tgl Pengajuan</th><th class="p-3.5">Status</th><th class="p-3.5 text-right">Aksi</th></tr></thead>
+            <tbody class="divide-y divide-purple-50">
+              ${db.borrow_requests.map(r => {
+                const s = db.students.find(x => x.id === r.studentId);
+                const b = db.books.find(x => x.id === r.bookId);
+                return `
+                  <tr>
+                    <td class="p-3.5 font-bold">${r.id}</td>
+                    <td class="p-3.5 font-extrabold">${s?.fullName || '-'} <span class="font-normal text-purple-600">(${s?.className || '-'})</span></td>
+                    <td class="p-3.5"><p class="font-extrabold">${b?.title || '-'}</p><p class="text-[11px] text-emerald-600 font-bold">Stok: ${b?.stock ?? 0}</p></td>
+                    <td class="p-3.5">${formatDateIndo(r.requestDate)}</td>
+                    <td class="p-3.5">${renderStatusBadge(r.status)}</td>
+                    <td class="p-3.5 text-right whitespace-nowrap">
+                      ${r.status === 'Menunggu Persetujuan' ? `
+                        <button onclick="approveBorrowRequest('${r.id}')" class="px-3 py-1.5 rounded-full bg-emerald-500 text-white font-bold mr-1">Setujui</button>
+                        <button onclick="rejectBorrowRequest('${r.id}')" class="px-3 py-1.5 rounded-full bg-rose-100 text-rose-700 font-bold">Tolak</button>
+                      ` : `<span class="text-purple-400">Diproses</span>`}
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function approveBorrowRequest(reqId) {
+      const req = db.borrow_requests.find(r => r.id === reqId);
+      if (!req || req.status !== 'Menunggu Persetujuan') return;
+      const book = db.books.find(b => b.id === req.bookId);
+      const student = db.students.find(s => s.id === req.studentId);
+      if (!book || book.stock <= 0) {
+        showToast('Stok buku habis, tidak dapat menyetujui!', 'error');
+        return;
+      }
+      const today = getTodayISO();
+      const dueDate = addDays(today, LOAN_DURATION_DAYS);
+      req.status = 'Disetujui';
+      book.stock = Math.max(0, Number(book.stock) - 1);
+      book.borrowCount = (book.borrowCount || 0) + 1;
+
+      db.borrow_transactions.unshift({
+        id: 'TRX-' + Math.floor(202600 + Math.random() * 900),
+        requestId: req.id,
+        studentId: req.studentId,
+        bookId: req.bookId,
+        requestDate: req.requestDate,
+        approvedDate: today,
+        borrowDate: today,
+        dueDate,
+        returnDate: null,
+        status: 'Sedang Dipinjam'
+      });
+
+      if (student) pushNotification('student', student.userId, 'Pengajuan Disetujui!', `Buku "${book.title}" disetujui. Batas kembali: ${formatDateIndo(dueDate)}.`, 'success');
+      saveDatabase(['borrow_requests', 'books', 'borrow_transactions', 'notifications']);
+      showToast('Peminjaman disetujui & stok berkurang 1!', 'success');
+      renderApp();
+    }
+
+    function rejectBorrowRequest(reqId) {
+      const req = db.borrow_requests.find(r => r.id === reqId);
+      if (!req) return;
+      const book = db.books.find(b => b.id === req.bookId);
+      const student = db.students.find(s => s.id === req.studentId);
+      req.status = 'Ditolak';
+      if (student && book) pushNotification('student', student.userId, 'Pengajuan Ditolak', `Pengajuan buku "${book.title}" ditolak petugas.`, 'danger');
+      saveDatabase(['borrow_requests', 'notifications']);
+      showToast('Pengajuan ditolak.', 'info');
+      renderApp();
+    }
+
+    // Pengembalian & Keterlambatan Admin
+    function renderAdminReturns() {
+      const active = db.borrow_transactions.filter(t => t.status === 'Sedang Dipinjam' || t.status === 'Terlambat');
+      return `
+        <div class="bg-white rounded-3xl p-5 border border-purple-100 shadow-soft overflow-x-auto">
+          <h3 class="text-base font-extrabold text-purple-950 mb-4">Daftar Peminjaman Aktif & Pemantauan Keterlambatan</h3>
+          <table class="w-full text-left text-xs">
+            <thead><tr class="bg-purple-50 border-b border-purple-100 text-purple-700 uppercase text-[11px]"><th class="p-3.5">No. TRX</th><th class="p-3.5">Siswa</th><th class="p-3.5">Buku</th><th class="p-3.5">Batas Kembali</th><th class="p-3.5">Status</th><th class="p-3.5 text-right">Aksi</th></tr></thead>
+            <tbody class="divide-y divide-purple-50">
+              ${active.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-purple-700/70">Tidak ada peminjaman aktif.</td></tr>` : active.map(t => {
+                const s = db.students.find(x => x.id === t.studentId);
+                const b = db.books.find(x => x.id === t.bookId);
+                const late = t.status === 'Terlambat';
+                return `
+                  <tr class="${late ? 'bg-rose-50/70' : ''}">
+                    <td class="p-3.5 font-bold">${t.id}</td>
+                    <td class="p-3.5 font-extrabold">${s?.fullName || '-'} (${s?.className || '-'})</td>
+                    <td class="p-3.5 font-bold">${b?.title || '-'}</td>
+                    <td class="p-3.5 font-bold ${late ? 'text-rose-600' : ''}">${formatDateIndo(t.dueDate)} ${late ? `(Telat ${diffDays(t.dueDate, getTodayISO())} hari)` : ''}</td>
+                    <td class="p-3.5">${renderStatusBadge(t.status)}</td>
+                    <td class="p-3.5 text-right">
+                      <button onclick="confirmBookReturn('${t.id}')" class="px-4 py-1.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-bold">Konfirmasi Kembali</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function confirmBookReturn(trxId) {
+      const trx = db.borrow_transactions.find(t => t.id === trxId);
+      if (!trx) return;
+      const book = db.books.find(b => b.id === trx.bookId);
+      const student = db.students.find(s => s.id === trx.studentId);
+      trx.returnDate = getTodayISO();
+      trx.status = 'Selesai Dikembalikan';
+      if (book) book.stock = Number(book.stock) + 1;
+      if (student && book) pushNotification('student', student.userId, 'Buku Dikembalikan', `Buku "${book.title}" telah selesai dikembalikan.`, 'success');
+      saveDatabase(['borrow_transactions', 'books', 'notifications']);
+      showToast('Pengembalian dikonfirmasi & stok bertambah +1!', 'success');
+      renderApp();
+    }
+
+    // Laporan Perpustakaan
+    function renderAdminReports() {
+      const types = [
+        { id: 'transactions', label: 'Peminjaman & Pengembalian' },
+        { id: 'overdue', label: 'Keterlambatan' },
+        { id: 'books', label: 'Data Buku' },
+        { id: 'popular', label: 'Buku Terpopuler' },
+        { id: 'members', label: 'Data Anggota' }
+      ];
+
+      let headers = [];
+      let rows = [];
+      if (appState.reportType === 'transactions' || appState.reportType === 'overdue') {
+        let list = db.borrow_transactions;
+        if (appState.reportType === 'overdue') list = list.filter(t => t.status === 'Terlambat');
+        headers = ['No. TRX', 'Siswa', 'Kelas', 'Judul Buku', 'Tgl Pinjam', 'Batas Kembali', 'Status'];
+        rows = list.map(t => {
+          const s = db.students.find(x => x.id === t.studentId);
+          const b = db.books.find(x => x.id === t.bookId);
+          return [t.id, s?.fullName || '-', s?.className || '-', b?.title || '-', t.borrowDate, t.dueDate, t.status];
+        });
+      } else if (appState.reportType === 'books') {
+        headers = ['Kode', 'Judul', 'Penulis', 'Kategori', 'Rak', 'Stok'];
+        rows = db.books.filter(b => !b.deleted).map(b => [b.code, b.title, b.author, b.category, b.rack, b.stock]);
+      } else if (appState.reportType === 'popular') {
+        headers = ['Peringkat', 'Judul Buku', 'Penulis', 'Total Dipinjam'];
+        rows = [...db.books.filter(b => !b.deleted)].sort((a, b) => b.borrowCount - a.borrowCount).map((b, i) => [`#${i + 1}`, b.title, b.author, `${b.borrowCount}x`]);
+      } else {
+        headers = ['ID', 'NIS', 'Nama', 'Kelas', 'Status'];
+        rows = db.students.map(s => [s.id, s.nis, s.fullName, s.className, s.status]);
+      }
+
+      window.__rep = { headers, rows };
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 border border-purple-100 shadow-soft flex flex-wrap items-center justify-between gap-3 no-print">
+            <div class="flex flex-wrap gap-1.5">
+              ${types.map(t => `<button onclick="appState.reportType='${t.id}'; renderApp();" class="px-3.5 py-1.5 rounded-full text-xs font-extrabold ${appState.reportType === t.id ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-900'}">${t.label}</button>`).join('')}
+            </div>
+            <div class="flex gap-2">
+              <button onclick="const csv=[window.__rep.headers.join(','),...window.__rep.rows.map(r=>r.join(','))].join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='laporan_perpuskita.csv'; a.click();" class="px-4 py-2 rounded-full bg-emerald-500 text-white text-xs font-extrabold">Ekspor CSV</button>
+              <button onclick="window.print()" class="px-4 py-2 rounded-full bg-purple-950 text-white text-xs font-extrabold">Cetak / PDF</button>
+            </div>
+          </div>
+
+          <div id="print-area" class="bg-white rounded-3xl p-6 border border-purple-100 shadow-soft overflow-x-auto">
+            <h3 class="text-base font-extrabold text-purple-950 mb-1">Laporan PerpusKita — ${types.find(x => x.id === appState.reportType)?.label}</h3>
+            <p class="text-xs text-purple-700/75 mb-4">Dicetak pada: ${formatDateIndo(getTodayISO())}</p>
+            <table class="w-full text-left text-xs">
+              <thead><tr class="bg-purple-50 border-b border-purple-100 text-purple-800 uppercase text-[11px]">${headers.map(h => `<th class="p-3">${h}</th>`).join('')}</tr></thead>
+              <tbody class="divide-y divide-purple-50">
+                ${rows.map(r => `<tr>${r.map(c => `<td class="p-3 font-medium">${c}</td>`).join('')}</tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // MODAL PENGATURAN CLOUD / SUPABASE & SKRIP SQL
+    // ============================================================================
+    function openCloudSettingsModal() {
+      const sqlScript = `-- JALANKAN SKRIP INI DI SQL EDITOR SUPABASE UNTUK SINKRONISASI REALTIME
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, username TEXT, password TEXT, "altPassword" TEXT,
+  role TEXT, "studentId" TEXT, name TEXT, avatar TEXT
+);
+CREATE TABLE IF NOT EXISTS students (
+  id TEXT PRIMARY KEY, "userId" TEXT, nis TEXT, "fullName" TEXT,
+  "className" TEXT, email TEXT, status TEXT, avatar TEXT
+);
+CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, name TEXT);
+CREATE TABLE IF NOT EXISTS books (
+  id TEXT PRIMARY KEY, code TEXT, title TEXT, author TEXT, publisher TEXT,
+  year INT, category TEXT, description TEXT, stock INT, rack TEXT,
+  "borrowCount" INT DEFAULT 0, "coverUrl" TEXT, deleted BOOLEAN DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS borrow_requests (
+  id TEXT PRIMARY KEY, "studentId" TEXT, "bookId" TEXT, "requestDate" TEXT, status TEXT, notes TEXT
+);
+CREATE TABLE IF NOT EXISTS borrow_transactions (
+  id TEXT PRIMARY KEY, "requestId" TEXT, "studentId" TEXT, "bookId" TEXT,
+  "requestDate" TEXT, "approvedDate" TEXT, "borrowDate" TEXT, "dueDate" TEXT, "returnDate" TEXT, status TEXT
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY, "targetRole" TEXT, "targetUserId" TEXT, title TEXT,
+  message TEXT, type TEXT, date TEXT, read BOOLEAN DEFAULT FALSE
+);
+
+-- Aktifkan akses publik demo & Realtime
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE students ENABLE ROW LEVEL SECURITY;
+ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE books ENABLE ROW LEVEL SECURITY;
+ALTER TABLE borrow_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE borrow_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "public_all_users" ON users FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_students" ON students FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_categories" ON categories FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_books" ON books FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_requests" ON borrow_requests FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_trx" ON borrow_transactions FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "public_all_notif" ON notifications FOR ALL USING (true) WITH CHECK (true);
+
+ALTER PUBLICATION supabase_realtime ADD TABLE users, students, categories, books, borrow_requests, borrow_transactions, notifications;`;
+
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex justify-between items-center pb-3 border-b border-purple-100">
+            <div>
+              <h3 class="text-base font-extrabold text-purple-950">Pengaturan Cloud / Supabase Realtime</h3>
+              <div class="mt-1">${renderConnectionBadge()}</div>
+            </div>
+            <button onclick="closeModal()" class="p-1.5 rounded-full bg-purple-50"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+
+          <form onsubmit="saveCloudSettingsForm(event)" class="space-y-3 text-xs">
+            <div>
+              <label class="font-extrabold block mb-1">Project URL Supabase</label>
+              <input id="sb-url" type="url" value="${cloudStatus.url}" placeholder="https://xxxxx.supabase.co" class="w-full px-3.5 py-2.5 rounded-2xl border border-purple-200" />
+            </div>
+            <div>
+              <label class="font-extrabold block mb-1">Anon Public API Key</label>
+              <input id="sb-key" type="text" value="${cloudStatus.anonKey}" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="w-full px-3.5 py-2.5 rounded-2xl border border-purple-200" />
+            </div>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="submit" class="px-5 py-2.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white font-extrabold">Simpan & Uji Koneksi Cloud</button>
+              <button type="button" onclick="seedCloudDatabase()" class="px-4 py-2.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold">Unggah / Seed Data Demo ke Cloud</button>
+            </div>
+          </form>
+
+          <div class="pt-3 border-t border-purple-100 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-purple-950">Skrip SQL Setup Tabel (Copy ke SQL Editor Supabase):</span>
+              <button type="button" onclick="const t=document.createElement('textarea'); t.value=document.getElementById('sb-sql').innerText; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); showToast('Skrip SQL disalin!','success');" class="px-3 py-1 rounded-full bg-purple-100 text-purple-900 text-[11px] font-bold">Salin Skrip SQL</button>
+            </div>
+            <pre id="sb-sql" class="p-3 rounded-2xl bg-purple-950 text-purple-100 text-[10px] overflow-x-auto max-h-44 font-mono">${sqlScript}</pre>
+          </div>
+        </div>
+      `, 'max-w-3xl');
+    }
+
+    async function saveCloudSettingsForm(e) {
+      e.preventDefault();
+      const url = document.getElementById('sb-url').value.trim();
+      const anonKey = document.getElementById('sb-key').value.trim();
+      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ url, anonKey }));
+      await initSupabaseConnection(false);
+      closeModal();
+      renderApp();
+    }
+
+    // ============================================================================
+    // MAIN RENDERER
+    // ============================================================================
+    function renderApp() {
+      const root = document.getElementById('app');
+      if (!root) return;
+
+      if (appState.view === 'landing') root.innerHTML = renderLandingPage();
+      else if (appState.view === 'login') root.innerHTML = renderLoginPage();
+      else if (appState.view === 'student' && currentUser?.role === 'student') root.innerHTML = renderStudentApp();
+      else if (appState.view === 'admin' && currentUser?.role === 'admin') root.innerHTML = renderAdminApp();
+      else {
+        appState.view = 'landing';
+        root.innerHTML = renderLandingPage();
+      }
+
+      lucide.createIcons();
+      if (appState.view === 'admin' && appState.adminTab === 'dashboard') {
+        setTimeout(initAdminCharts, 30);
+      }
+    }
+
+    window.onload = async function () {
+      loadDatabase();
+      loadSession();
+      renderApp();
+      await initSupabaseConnection(true);
+      renderApp();
+    };
+  </script>
+</body>
+</html>
+```
