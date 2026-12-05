@@ -666,20 +666,82 @@ html
       renderApp();
     }
 
-    function handleLoginSubmit(e) {
+    async function handleLoginSubmit(e) {
       e.preventDefault();
       const username = document.getElementById('login-username').value.trim().toLowerCase();
       const password = document.getElementById('login-password').value.trim();
+
+      if (!username) {
+        showToast('Email siswa wajib diisi!', 'error');
+        return;
+      }
 
       const user = db.users.find(u =>
         u.username.toLowerCase() === username &&
         (u.password === password || u.altPassword === password)
       );
 
-      if (!user) {
-        showToast('Username/Email atau password salah!', 'error');
+      if (user) {
+        saveSession(user);
+        appState.view = user.role === 'admin' ? 'admin' : 'student';
+        showToast(`Selamat datang kembali, ${user.name}!`, 'success');
+        renderApp();
         return;
       }
+
+      // Jika bukan akun yang sudah ada di db.users, proses sebagai login/daftar siswa ke Supabase
+      if (appState.loginPresetRole !== 'admin') {
+        try {
+          const akunSiswa = await prosesAkunSiswaSupabase(username);
+          const emailAkun = (akunSiswa.email || username).toLowerCase();
+          const namaAkun = akunSiswa.nama_lengkap || emailAkun.split('@')[0];
+
+          let studentRecord = db.students.find(s => (s.email || '').toLowerCase() === emailAkun);
+          if (!studentRecord) {
+            const newStudentId = akunSiswa.id || ('STD-' + Date.now().toString().slice(-6));
+            const newUserId = 'USR-' + Date.now().toString().slice(-6);
+            studentRecord = {
+              id: newStudentId,
+              userId: newUserId,
+              nis: akunSiswa.nis || ('2026' + Date.now().toString().slice(-4)),
+              fullName: namaAkun,
+              className: akunSiswa.kelas || 'Umum',
+              email: emailAkun,
+              status: 'Aktif',
+              avatar: '🧑‍🎓'
+            };
+            db.students.push(studentRecord);
+          }
+
+          let sessionUser = db.users.find(u => u.username.toLowerCase() === emailAkun);
+          if (!sessionUser) {
+            sessionUser = {
+              id: studentRecord.userId,
+              username: emailAkun,
+              password: password || '123',
+              altPassword: 'siswa123',
+              role: 'student',
+              studentId: studentRecord.id,
+              name: studentRecord.fullName,
+              avatar: studentRecord.avatar || '🧑‍🎓'
+            };
+            db.users.push(sessionUser);
+          }
+
+          saveDatabase(['students', 'users']);
+          saveSession(sessionUser);
+          appState.view = 'student';
+          showToast(`Masuk sebagai siswa: ${sessionUser.name}`, 'success');
+          renderApp();
+          return;
+        } catch (err) {
+          showToast('Gagal memproses akun siswa di Supabase: ' + err.message, 'error');
+          return;
+        }
+      }
+
+      showToast('Username/Email atau password salah!', 'error');
+    }
 
       if (user.role === 'student') {
         const student = db.students.find(s => s.id === user.studentId);
