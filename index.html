@@ -368,7 +368,7 @@ html
       } catch (e) {}
     }
 
-    async function initSupabaseConnection(silent = false) {
+   async function initSupabaseConnection(silent = false) {
       loadCloudConfig();
       if (!cloudStatus.url || !cloudStatus.anonKey || !window.supabase) {
         cloudStatus.connected = false;
@@ -384,6 +384,62 @@ html
         subscribeSupabaseRealtime();
         if (!silent) showToast('Terhubung ke Supabase Cloud & Realtime Aktif!', 'success');
         return true;
+      } catch (err) {
+        console.warn('Supabase fallback ke localStorage:', err.message);
+        cloudStatus.connected = false;
+        if (!silent) showToast('Gagal terhubung ke Supabase: ' + err.message, 'error');
+        return false;
+      }
+    }
+
+    async function prosesAkunSiswaSupabase(emailInput, namaInput = '', kelasInput = '', nisInput = '') {
+      if (!supabaseClient && cloudStatus.url && cloudStatus.anonKey && window.supabase) {
+        supabaseClient = window.supabase.createClient(cloudStatus.url, cloudStatus.anonKey);
+      }
+
+      const emailBersih = (emailInput || '').trim().toLowerCase();
+      if (!emailBersih) {
+        throw new Error('Email siswa wajib diisi.');
+      }
+
+      const namaBersih = (namaInput || '').trim() || emailBersih.split('@')[0];
+      const kelasBersih = (kelasInput || '').trim() || 'Umum';
+      const nisBersih = (nisInput || '').trim() || ('NIS-' + Date.now().toString().slice(-6));
+
+      if (supabaseClient) {
+        const { data: akunLama, error: cekError } = await supabaseClient
+          .from('siswa_accounts')
+          .select('*')
+          .eq('email', emailBersih)
+          .maybeSingle();
+
+        if (cekError) throw cekError;
+        if (akunLama) return akunLama;
+
+        const { data: akunBaru, error: simpanError } = await supabaseClient
+          .from('siswa_accounts')
+          .insert([
+            {
+              email: emailBersih,
+              nama_lengkap: namaBersih,
+              role: 'Siswa'
+            }
+          ])
+          .select()
+          .single();
+
+        if (simpanError) throw simpanError;
+        return akunBaru;
+      }
+
+      return {
+        email: emailBersih,
+        nama_lengkap: namaBersih,
+        kelas: kelasBersih,
+        nis: nisBersih,
+        role: 'Siswa'
+      };
+    }
       } catch (err) {
         console.warn('Supabase fallback ke localStorage:', err.message);
         cloudStatus.connected = false;
