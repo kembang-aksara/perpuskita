@@ -2384,5 +2384,179 @@ ALTER PUBLICATION supabase_realtime ADD TABLE users, students, categories, books
       renderApp();
     };
   </script>
+  <script>
+(function () {
+  if (typeof db === "undefined" || !db) return;
+
+  db.users = Array.isArray(db.users) ? db.users : [];
+  db.students = Array.isArray(db.students) ? db.students : [];
+  db.books = Array.isArray(db.books) ? db.books : [];
+  db.borrow_requests = Array.isArray(db.borrow_requests) ? db.borrow_requests : [];
+  db.login_logs = Array.isArray(db.login_logs) ? db.login_logs : [];
+
+  function persist() {
+    if (typeof saveDatabase === "function") {
+      saveDatabase();
+    } else {
+      localStorage.setItem("perpuskita_db", JSON.stringify(db));
+    }
+  }
+
+  function nextCode(prefix, list, pad = 3) {
+    const nums = list
+      .map(item => parseInt(String(item?.id || "").replace(/\D+/g, ""), 10))
+      .filter(n => !Number.isNaN(n));
+    const next = (nums.length ? Math.max(...nums) : 0) + 1;
+    return `${prefix}-${String(next).padStart(pad, "0")}`;
+  }
+
+  window.registerStudentConnected = function ({ nis, fullName, className, email, password = "", avatar = "🎓" }) {
+    const cleanNis = String(nis || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+
+    const existingStudent = db.students.find(
+      s => String(s.nis) === cleanNis || (cleanEmail && String(s.email).toLowerCase() === cleanEmail)
+    );
+    if (existingStudent) {
+      return { ok: false, message: "NIS atau email siswa sudah terdaftar.", student: existingStudent };
+    }
+
+    const userId = nextCode("USR", db.users, 3);
+    const studentId = nextCode("STD", db.students, 3);
+
+    db.users.push({
+      id: userId,
+      name: fullName,
+      email: cleanEmail,
+      nis: cleanNis,
+      password,
+      role: "student"
+    });
+
+    const newStudent = {
+      id: studentId,
+      userId,
+      nis: cleanNis,
+      fullName,
+      className,
+      email: cleanEmail,
+      status: "Aktif",
+      avatar
+    };
+
+    db.students.push(newStudent);
+    persist();
+    return { ok: true, message: "Pendaftaran siswa berhasil dan tersimpan ke database.", student: newStudent };
+  };
+
+  window.loginStudentConnected = function ({ identifier, password = "" }) {
+    const key = String(identifier || "").trim().toLowerCase();
+    const student = db.students.find(
+      s => String(s.nis).toLowerCase() === key || String(s.email).toLowerCase() === key || String(s.fullName).toLowerCase() === key
+    );
+
+    if (!student) {
+      return { ok: false, message: "Data siswa tidak ditemukan. Silakan daftar terlebih dahulu." };
+    }
+
+    const linkedUser = db.users.find(u => u.id === student.userId || String(u.email).toLowerCase() === String(student.email).toLowerCase());
+    if (linkedUser && linkedUser.password && password && linkedUser.password !== password) {
+      return { ok: false, message: "Sandi siswa tidak sesuai." };
+    }
+
+    const sessionPayload = {
+      role: "student",
+      studentId: student.id,
+      userId: student.userId,
+      nis: student.nis,
+      fullName: student.fullName,
+      className: student.className,
+      email: student.email,
+      loginAt: new Date().toISOString()
+    };
+
+    if (typeof saveSession === "function") {
+      saveSession(sessionPayload);
+    } else {
+      localStorage.setItem("perpuskita_session", JSON.stringify(sessionPayload));
+    }
+
+    db.login_logs.unshift({
+      id: nextCode("LOG", db.login_logs, 3),
+      studentId: student.id,
+      nis: student.nis,
+      fullName: student.fullName,
+      className: student.className,
+      loggedInAt: new Date().toLocaleString("id-ID")
+    });
+
+    persist();
+    return { ok: true, message: `Selamat datang, ${student.fullName}!`, student };
+  };
+
+  window.createBorrowRequestConnected = function ({ studentId, bookId, notes = "" }) {
+    const student = db.students.find(s => s.id === studentId);
+    if (!student) return { ok: false, message: "Siswa belum login atau tidak valid." };
+
+    const book = db.books.find(b => b.id === bookId);
+    if (!book) return { ok: false, message: "Buku tidak ditemukan." };
+
+    const requestItem = {
+      id: nextCode("REQ", db.borrow_requests, 4),
+      studentId: student.id,
+      bookId: book.id,
+      requestDate: new Date().toISOString().slice(0, 10),
+      status: "Menunggu Persetujuan",
+      notes
+    };
+
+    db.borrow_requests.push(requestItem);
+    persist();
+    return { ok: true, message: "Pengajuan peminjaman terkirim ke admin.", request: requestItem };
+  };
+
+  window.updateBorrowRequestStatusConnected = function (requestId, nextStatus = "Disetujui") {
+    const reqItem = db.borrow_requests.find(r => r.id === requestId);
+    if (!reqItem) return { ok: false, message: "Pengajuan tidak ditemukan." };
+
+    const prevStatus = reqItem.status;
+    reqItem.status = nextStatus;
+
+    const book = db.books.find(b => b.id === reqItem.bookId);
+    if (
+      book &&
+      typeof book.stock === "number" &&
+      prevStatus !== "Disetujui" &&
+      prevStatus !== "Dipinjam" &&
+      (nextStatus === "Disetujui" || nextStatus === "Dipinjam")
+    ) {
+      book.stock = Math.max(0, book.stock - 1);
+    }
+
+    persist();
+    return { ok: true, message: `Status pengajuan ${requestId} diubah menjadi ${nextStatus}.`, request: reqItem };
+  };
+
+  window.getAdminOverviewData = function () {
+    const requests = db.borrow_requests.map(r => {
+      const student = db.students.find(s => s.id === r.studentId) || {};
+      const book = db.books.find(b => b.id === r.bookId) || {};
+      return {
+        ...r,
+        studentName: student.fullName || r.studentId,
+        studentNis: student.nis || "-",
+        studentClass: student.className || "-",
+        bookTitle: book.title || book.name || r.bookId
+      };
+    });
+
+    return {
+      students: db.students,
+      loginLogs: db.login_logs,
+      borrowRequests: requests
+    };
+  };
+})();
+</script>
 </body>
 </html>
