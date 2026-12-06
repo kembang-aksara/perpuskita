@@ -1096,10 +1096,9 @@
               </div>
 
               ${isAdmin ? `
-                <div style="display:none;"class="p-3 rounded-2xl bg-pink-50 border border-pink-200 text-[11px] text-pink-900 font-semibold mb-4">
-                  🔒 Akses Admin dilindungi <strong>password</strong>. Demo: <code>admin@perpuskita.sch.id</code> / <code>admin123</code>
-                </div>
-                <form style="display:none;" onsubmit="handleAdminLoginSubmit(event)"class="space-y-4">.
+                <div ;"class="p-3 rounded-2xl bg-pink-50 border border-pink-200 text-[11px] text-pink-900 font-semibold mb-4">
+                  🔒 Akses Admin dilindungi <strong>password</strong>. 
+                <form onsubmit="handleAdminLoginSubmit(event)"class="space-y-4">.
                   <div>
                     <label class="block text-xs font-extrabold text-purple-950 mb-1">Email / Username Admin</label>
                     <input id="admin-username" type="text" required placeholder="admin@perpuskita.sch.id" class="w-full px-4 py-3 rounded-2xl border border-purple-200 bg-purple-50/30 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-purple-400" />
